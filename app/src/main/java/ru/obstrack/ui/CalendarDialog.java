@@ -5,6 +5,10 @@ import android.content.res.ColorStateList;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
+import android.text.SpannableStringBuilder;
+import android.text.Spanned;
+import android.text.style.ForegroundColorSpan;
+import android.text.style.RelativeSizeSpan;
 import android.view.Gravity;
 import android.view.View;
 import android.widget.ImageButton;
@@ -26,17 +30,21 @@ import java.util.Locale;
 import java.util.function.Consumer;
 
 import ru.obstrack.R;
+import ru.obstrack.core.Board;
 import ru.obstrack.core.MonthGrid;
 
 final class CalendarDialog {
     private static final Locale RU = Locale.forLanguageTag("ru");
     private static final DateTimeFormatter MONTH = DateTimeFormatter.ofPattern("LLLL yyyy", RU);
     private static final DateTimeFormatter DATE = DateTimeFormatter.ofPattern("d MMMM uuuu", RU);
+    private static final int SOLVED = 0xffa7cd65;
     private static final List<String> WEEKDAYS = List.of("пн", "вт", "ср", "чт", "пт", "сб", "вс");
 
     private final Context context;
     private final LocalDate today = LocalDate.now();
     private final LocalDate selected;
+    private final LocalDate minimum;
+    private final Board board;
     private final Consumer<LocalDate> result;
     private final AlertDialog dialog;
     private final ImageButton previous;
@@ -46,14 +54,23 @@ final class CalendarDialog {
     private YearMonth month;
 
     static void show(Context context, LocalDate selected, boolean clearable, Consumer<LocalDate> result) {
-        new CalendarDialog(context, selected, clearable, result).open();
+        show(context, selected, clearable, null, null, result);
     }
 
-    private CalendarDialog(Context context, LocalDate selected, boolean clearable, Consumer<LocalDate> result) {
+    static void show(Context context, LocalDate selected, boolean clearable, Board board,
+                     LocalDate minimum, Consumer<LocalDate> result) {
+        new CalendarDialog(context, selected, clearable, board, minimum, result).open();
+    }
+
+    private CalendarDialog(Context context, LocalDate selected, boolean clearable, Board board,
+                           LocalDate minimum, Consumer<LocalDate> result) {
         this.context = context;
         this.selected = selected;
+        this.board = board;
+        this.minimum = minimum;
         this.result = result;
         LocalDate anchor = selected != null && MonthGrid.supportsYear(selected.getYear()) ? selected : today;
+        if (minimum != null && anchor.isBefore(minimum)) anchor = minimum;
         month = YearMonth.from(anchor);
 
         var content = Ui.column(context);
@@ -87,9 +104,23 @@ final class CalendarDialog {
                 cell.setTypeface(null, Typeface.BOLD);
                 cell.setOnClickListener(view -> select((LocalDate) view.getTag()));
                 cells[week * MonthGrid.COLUMNS + weekday] = cell;
-                row.addView(cell, cellLayout(44));
+                row.addView(cell, cellLayout(board == null ? 44 : 52));
             }
             content.addView(row);
+        }
+
+        if (board != null) {
+            var legend = Ui.label(context, "", 12);
+            var legendText = new SpannableStringBuilder();
+            appendColor(legendText, "Запланировано", Ui.ACCENT);
+            legendText.append("   ·   ");
+            appendColor(legendText, "Решено", SOLVED);
+            legendText.append(" / ");
+            appendColor(legendText, "Прочие", Ui.RED);
+            legend.setText(legendText);
+            legend.setGravity(Gravity.CENTER);
+            Ui.pad(legend, 0, 4);
+            content.addView(legend);
         }
 
         var builder = dialogBuilder(content).setNegativeButton("Закрыть", null);
@@ -103,7 +134,7 @@ final class CalendarDialog {
     }
 
     private void changeMonth(YearMonth value) {
-        if (!MonthGrid.supportsYear(value.getYear())) return;
+        if (!available(value)) return;
         month = value;
         String caption = capitalize(value.format(MONTH));
         title.setText(caption);
@@ -120,9 +151,10 @@ final class CalendarDialog {
             if (date == null) continue;
             boolean chosen = date.equals(selected);
             boolean current = date.equals(today);
-            cell.setText(Integer.toString(date.getDayOfMonth()));
-            cell.setTextColor(chosen || current ? Ui.ACCENT : Ui.TEXT);
-            cell.setContentDescription(date.format(DATE) + (current ? " · Сегодня" : ""));
+            boolean enabled = minimum == null || !date.isBefore(minimum);
+            cell.setEnabled(enabled);
+            cell.setTextColor(!enabled ? Ui.SECONDARY : chosen || current ? Ui.ACCENT : Ui.TEXT);
+            bindDate(cell, date, current);
             cell.setSelected(chosen);
             if (chosen) cell.setBackground(selectedBorder());
             else Ui.selectable(cell);
@@ -130,9 +162,43 @@ final class CalendarDialog {
     }
 
     private void monthArrow(ImageButton arrow, YearMonth target) {
-        boolean enabled = MonthGrid.supportsYear(target.getYear());
+        boolean enabled = available(target);
         arrow.setEnabled(enabled);
         arrow.setImageTintList(ColorStateList.valueOf(enabled ? Ui.ACCENT : Ui.SECONDARY));
+    }
+
+    private boolean available(YearMonth value) {
+        return MonthGrid.supportsYear(value.getYear()) && (minimum == null || !value.atEndOfMonth().isBefore(minimum));
+    }
+
+    private void bindDate(TextView cell, LocalDate date, boolean current) {
+        String description = date.format(DATE) + (current ? " · Сегодня" : "");
+        var text = new SpannableStringBuilder(Integer.toString(date.getDayOfMonth()));
+        if (board != null) {
+            var counts = board.dayCounts(date);
+            int start = text.length();
+            if (counts.planned() > 0) {
+                text.append('\n');
+                appendColor(text, Integer.toString(counts.planned()), Ui.ACCENT);
+                description += " · Запланировано: " + counts.planned();
+            } else if (counts.solved() + counts.otherClosed() > 0) {
+                text.append('\n');
+                appendColor(text, Integer.toString(counts.solved()), SOLVED);
+                text.append('/');
+                appendColor(text, Integer.toString(counts.otherClosed()), Ui.RED);
+                description += " · Решено: " + counts.solved() + ", прочие завершённые: " + counts.otherClosed();
+            }
+            if (text.length() > start) text.setSpan(new RelativeSizeSpan(.65f), start, text.length(),
+                    Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        }
+        cell.setText(text);
+        cell.setContentDescription(description);
+    }
+
+    private static void appendColor(SpannableStringBuilder text, String value, int color) {
+        int start = text.length();
+        text.append(value);
+        text.setSpan(new ForegroundColorSpan(color), start, text.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
     }
 
     private void select(LocalDate date) {
@@ -162,9 +228,14 @@ final class CalendarDialog {
                         year.layout().setError("Укажите год от " + MonthGrid.MIN_YEAR + " до " + MonthGrid.MAX_YEAR);
                         return;
                     }
+                    YearMonth target = YearMonth.of(value, option);
+                    if (!available(target)) {
+                        year.layout().setError("Выберите текущий или будущий месяц");
+                        return;
+                    }
                     Dialogs.dismissKeyboard(year.input());
                     picker.dismiss();
-                    changeMonth(YearMonth.of(value, option));
+                    changeMonth(target);
                 });
                 button.setContentDescription(capitalize(option.getDisplayName(TextStyle.FULL_STANDALONE, RU)));
                 button.setGravity(Gravity.CENTER);

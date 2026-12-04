@@ -62,6 +62,7 @@ public final class BoardScreen implements BoardRows.Actions {
     private Board board;
     private LocalDate day = LocalDate.now();
     private boolean backlog;
+    private boolean scheduledOnly;
     private boolean closedExpanded = true;
     private String query = "";
     private int pageSize = Board.PAGE_SIZE;
@@ -97,7 +98,7 @@ public final class BoardScreen implements BoardRows.Actions {
         dayBar = Ui.row(context);
         Ui.pad(dayBar, 10, 0);
         Ui.icon(dayBar, Ui.icon(context, R.drawable.ic_left, "Предыдущий день", () -> showDay(day.minusDays(1))));
-        dateLabel = Ui.action(context, "", () -> Dialogs.date(context, day, this::showDay));
+        dateLabel = Ui.action(context, "", () -> CalendarDialog.show(context, day, false, board, null, this::showDay));
         dateLabel.setGravity(Gravity.CENTER);
         Ui.add(dayBar, dateLabel, 0, Ui.WRAP, 1);
         Ui.icon(dayBar, Ui.icon(context, R.drawable.ic_right, "Следующий день", () -> showDay(day.plusDays(1))));
@@ -226,20 +227,27 @@ public final class BoardScreen implements BoardRows.Actions {
 
     private void choosePlaces() {
         if (board == null || busy) return;
-        String[] places = board.locations.toArray(String[]::new);
-        boolean[] checked = new boolean[places.length];
-        for (int i = 0; i < places.length; i++) checked[i] = placeFilter.contains(places[i]);
+        var options = new ArrayList<>(board.locations);
+        int scheduledOption = options.size();
+        options.add("Запланировано");
+        boolean[] checked = new boolean[options.size()];
+        for (int i = 0; i < scheduledOption; i++) checked[i] = placeFilter.contains(options.get(i));
+        checked[scheduledOption] = scheduledOnly;
+        boolean[] planned = {scheduledOnly};
         var draft = new LinkedHashSet<>(placeFilter);
         new AlertDialog.Builder(context).setTitle("Местоположения")
-                .setMultiChoiceItems(places, checked, (dialog, index, enabled) -> {
-                    if (enabled) draft.add(places[index]); else draft.remove(places[index]);
+                .setMultiChoiceItems(options.toArray(String[]::new), checked, (dialog, index, enabled) -> {
+                    if (index == scheduledOption) planned[0] = enabled;
+                    else if (enabled) draft.add(options.get(index));
+                    else draft.remove(options.get(index));
                 })
-                .setPositiveButton("Применить", (dialog, which) -> setPlaces(draft))
-                .setNeutralButton("Все", (dialog, which) -> setPlaces(Set.of()))
+                .setPositiveButton("Применить", (dialog, which) -> setFilters(draft, planned[0]))
+                .setNeutralButton("Сбросить", (dialog, which) -> setFilters(Set.of(), false))
                 .setNegativeButton("Отмена", null).show();
     }
 
-    private void setPlaces(Set<String> values) {
+    private void setFilters(Set<String> values, boolean planned) {
+        scheduledOnly = planned;
         placeFilter.clear();
         placeFilter.addAll(values);
         pageSize = Board.PAGE_SIZE;
@@ -249,9 +257,11 @@ public final class BoardScreen implements BoardRows.Actions {
     private void updateSearch(boolean resetScroll) {
         int revision = ++searchRevision;
         if (board == null) return;
-        filters.setContentDescription(placeFilter.isEmpty() ? "Местоположения"
-                : "Местоположения: " + String.join(", ", placeFilter));
-        filters.setAlpha(placeFilter.isEmpty() ? .7f : 1f);
+        var filtersLabel = new ArrayList<>(placeFilter);
+        if (scheduledOnly) filtersLabel.add("Запланировано");
+        filters.setContentDescription(filtersLabel.isEmpty() ? "Местоположения"
+                : "Местоположения: " + String.join(", ", filtersLabel));
+        filters.setAlpha(filtersLabel.isEmpty() ? .7f : 1f);
         if (!backlog) {
             searching = false;
             render();
@@ -261,9 +271,10 @@ public final class BoardScreen implements BoardRows.Actions {
         Board snapshot = board;
         String text = query;
         Set<String> places = Set.copyOf(placeFilter);
+        boolean planned = scheduledOnly;
         ui.removeCallbacksAndMessages(null);
         ui.postDelayed(() -> searchWorker.execute(() -> {
-            var result = snapshot.searchBacklog(text, places);
+            var result = snapshot.searchBacklog(text, places, planned);
             ui.post(() -> {
                 if (revision != searchRevision) return;
                 matches = result;
@@ -280,7 +291,7 @@ public final class BoardScreen implements BoardRows.Actions {
         if (backlog) {
             for (int i = 0; i < Math.min(pageSize, matches.size()); i++) {
                 Task task = board.task(matches.get(i).id());
-                if (task != null && task.status() == Task.Status.OPEN) items.add(row(task, true));
+                if (task != null && board.matchesPlanning(task, scheduledOnly)) items.add(row(task, true));
             }
             if (items.isEmpty()) items.add(BoardRows.Row.message("Задач нет"));
         } else {
@@ -361,7 +372,8 @@ public final class BoardScreen implements BoardRows.Actions {
             Dialogs.menu(context, new String[]{"Запланировать на сегодня", "Запланировать на другую дату", "В начало"},
                     index -> {
                         if (index == 0) actions.schedule(task, LocalDate.now(), true);
-                        if (index == 1) Dialogs.date(context, LocalDate.now(), date -> actions.schedule(task, date, true));
+                        if (index == 1) CalendarDialog.show(context, null, false, board, LocalDate.now(),
+                                date -> actions.schedule(task, date, true));
                         if (index == 2) actions.move(task, null, null);
                     });
         } else {

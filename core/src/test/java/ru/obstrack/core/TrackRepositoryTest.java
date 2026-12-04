@@ -61,9 +61,9 @@ public final class TrackRepositoryTest {
         Task one = create("Первая");
         Task two = create("Вторая");
         var tomorrow = TODAY.plusDays(1);
-        repo.schedule(one.id(), TODAY, true);
-        repo.schedule(two.id(), TODAY, true);
-        repo.schedule(one.id(), tomorrow, true);
+        repo.schedule(one.id(), TODAY, true, TODAY);
+        repo.schedule(two.id(), TODAY, true, TODAY);
+        repo.schedule(one.id(), tomorrow, true, TODAY);
         repo.move(two.id(), one.id(), TODAY);
         assertEquals(List.of(two.id(), one.id()), ids(board().planned(TODAY)));
         assertEquals(List.of(one.id()), ids(board().planned(tomorrow)));
@@ -94,12 +94,12 @@ public final class TrackRepositoryTest {
         Task hidden = create("Рюкзак скрытый", "Дача", null, TODAY);
         Task after = create("Рюкзак доступный", "Дача", null, TODAY.minusDays(1));
         assertEquals(List.of(urgent.id(), after.id(), eightDays.id(), prefix.id(), fuzzy.id()),
-                ids(board().searchBacklog("рюкзак", Set.of())));
-        assertEquals(List.of(urgent.id(), after.id(), eightDays.id()), ids(board().searchBacklog("рюкзак", Set.of("Дача"))));
+                ids(board().searchBacklog("рюкзак", Set.of(), false)));
+        assertEquals(List.of(urgent.id(), after.id(), eightDays.id()), ids(board().searchBacklog("рюкзак", Set.of("Дача"), false)));
         assertFalse(board().urgent(eightDays));
-        assertFalse(ids(board().searchBacklog("", Set.of())).contains(hidden.id()));
+        assertFalse(ids(board().searchBacklog("", Set.of(), false)).contains(hidden.id()));
         repo.move(prefix.id(), null, null);
-        assertEquals(prefix.id(), board().searchBacklog("", Set.of()).get(1).id());
+        assertEquals(prefix.id(), board().searchBacklog("", Set.of(), false).get(1).id());
     }
 
     @Test public void newTaskStartsOpenAndAddingItToTodayDoesNotCloseOrDuplicateIt() throws Exception {
@@ -109,13 +109,44 @@ public final class TrackRepositoryTest {
         }
         assertNull(board().task(task.id()));
         repo.save(null, task, null, NOW);
-        repo.schedule(task.id(), TODAY, true);
-        repo.schedule(task.id(), TODAY, true);
+        repo.schedule(task.id(), TODAY, true, TODAY);
+        repo.schedule(task.id(), TODAY, true, TODAY);
         reopen();
         assertEquals(Task.Status.OPEN, board().task(task.id()).status());
         assertEquals(List.of(task.id()), ids(board().planned(TODAY)));
-        assertEquals(List.of(task.id()), ids(board().searchBacklog(task.title(), Set.of())));
+        assertEquals(List.of(task.id()), ids(board().searchBacklog(task.title(), Set.of(), true)));
         assertTrue(board().closed(TODAY).isEmpty());
+    }
+
+    @Test public void plannedFilterIncludesTodayAndFutureButNotHistoricalPlans() throws Exception {
+        Task morning = create("План утром", "Дача", null, null);
+        Task future = create("План потом", "Дача", null, null);
+        Task old = create("План вчера", "Дача", null, null);
+        Task elsewhere = create("План дома");
+        var yesterday = TODAY.minusDays(1);
+        var tomorrow = TODAY.plusDays(1);
+        repo.schedule(old.id(), yesterday, true, yesterday);
+        repo.schedule(morning.id(), TODAY, true, TODAY);
+        repo.save(future, future, tomorrow, NOW);
+        repo.schedule(elsewhere.id(), tomorrow, true, TODAY);
+        assertEquals(List.of(future.id(), morning.id()),
+                ids(board().searchBacklog("План", Set.of("Дача"), true)));
+        assertEquals(List.of(old.id()), ids(board().searchBacklog("План", Set.of("Дача"), false)));
+        assertEquals(new Board.DayCounts(2, 0, 0), board().dayCounts(tomorrow));
+
+        assertThrows(IOException.class, () -> repo.save(future, future, yesterday, NOW));
+        assertThrows(IOException.class, () -> repo.schedule(future.id(), yesterday, true, TODAY));
+        repo.schedule(old.id(), yesterday, false, TODAY);
+        assertTrue(board().planned(yesterday).isEmpty());
+
+        repo.status(future.id(), Task.Status.DONE, yesterday, NOW);
+        repo.status(old.id(), Task.Status.CANCELLED, yesterday, NOW);
+        repo.status(elsewhere.id(), Task.Status.DUPLICATE, yesterday, NOW);
+        reopen();
+        assertEquals(new Board.DayCounts(0, 1, 2), board().dayCounts(yesterday));
+        assertEquals(new Board.DayCounts(0, 0, 0), board().dayCounts(tomorrow));
+        assertEquals(new Board.DayCounts(1, 0, 0), board().dayCounts(TODAY));
+        assertEquals(List.of(morning.id()), ids(board().searchBacklog("", Set.of(), true)));
     }
 
     @Test public void expiredClosedTaskCannotReopenThroughQuickActionOrEditor() throws Exception {
@@ -132,7 +163,7 @@ public final class TrackRepositoryTest {
                 withoutDeadline.changeStatus(Task.Status.OPEN, null, tomorrow), null, tomorrow));
         assertThrows(IOException.class, () -> repo.save(closed, withoutDeadline, null, tomorrow));
         assertEquals(closed, board().task(task.id()));
-        assertEquals(List.of(), board().searchBacklog("Просроченная", Set.of("Дача")));
+        assertEquals(List.of(), board().searchBacklog("Просроченная", Set.of("Дача"), false));
     }
 
     @Test public void allClosedStatusesLeaveBacklogAndAnUnexpiredTaskCanBeReopened() throws Exception {
@@ -140,14 +171,14 @@ public final class TrackRepositoryTest {
             Task task = create("Проверка " + status, "Дача", TODAY, null);
             repo.status(task.id(), status, TODAY, NOW);
             reopen();
-            assertEquals(List.of(), board().searchBacklog("Проверка", Set.of("Дача")));
+            assertEquals(List.of(), board().searchBacklog("Проверка", Set.of("Дача"), false));
             assertFalse(vault.read(Paths.BACKLOG).contains(task.id().toString()));
             assertTrue(ids(board().closed(TODAY)).contains(task.id()));
         }
         Task task = create("До конца дня", "Дача", TODAY, null);
         repo.status(task.id(), Task.Status.DONE, TODAY, NOW);
         repo.status(task.id(), Task.Status.OPEN, null, NOW.plusMinutes(1));
-        assertEquals(List.of(task.id()), ids(board().searchBacklog("До конца", Set.of("Дача"))));
+        assertEquals(List.of(task.id()), ids(board().searchBacklog("До конца", Set.of("Дача"), false)));
     }
 
     @Test public void expiresAfterDeadlineAndProducesOnlyOneOpenTaskPerTrigger() throws Exception {
@@ -241,7 +272,7 @@ public final class TrackRepositoryTest {
     }
 
     private List<Task> byTrigger(UUID id) {
-        return board().searchBacklog("", Set.of()).stream().filter(task -> id.equals(task.trigger())).toList();
+        return board().searchBacklog("", Set.of(), false).stream().filter(task -> id.equals(task.trigger())).toList();
     }
 
     private static List<UUID> ids(List<Task> tasks) { return tasks.stream().map(Task::id).toList(); }

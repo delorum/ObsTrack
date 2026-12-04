@@ -58,12 +58,31 @@ public final class Board {
         return results.getOrDefault(date, List.of()).stream().map(tasks::get).collect(toList());
     }
 
-    public List<Task> searchBacklog(String query, Set<String> places) {
+    public record DayCounts(int planned, int solved, int otherClosed) {}
+
+    public DayCounts dayCounts(LocalDate date) {
+        if (!date.isBefore(today)) {
+            int open = 0;
+            for (UUID id : plans.getOrDefault(date, List.of()))
+                if (tasks.get(id).status() == Task.Status.OPEN) open++;
+            return new DayCounts(open, 0, 0);
+        }
+        var closed = results.getOrDefault(date, List.of());
+        int solved = 0;
+        for (UUID id : closed) if (tasks.get(id).status() == Task.Status.DONE) solved++;
+        return new DayCounts(0, solved, closed.size() - solved);
+    }
+
+    public boolean matchesPlanning(Task task, boolean scheduledOnly) {
+        return task.status() == Task.Status.OPEN && upcoming.containsKey(task.id()) == scheduledOnly;
+    }
+
+    public List<Task> searchBacklog(String query, Set<String> places, boolean scheduledOnly) {
         String key = normalize(query.strip());
         var matches = new ArrayList<Match>();
         for (UUID id : backlog) {
             Task task = tasks.get(id);
-            if (task.status() != Task.Status.OPEN) continue;
+            if (!matchesPlanning(task, scheduledOnly)) continue;
             if (task.after() != null && !today.isAfter(task.after())) continue;
             if (!places.isEmpty() && !places.contains(task.location())) continue;
             int match = rank(titles.get(id), key);

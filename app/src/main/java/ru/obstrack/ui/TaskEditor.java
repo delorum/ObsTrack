@@ -22,7 +22,7 @@ import ru.obstrack.core.Board;
 import ru.obstrack.core.Task;
 
 public final class TaskEditor {
-    public interface Save { void save(Task original, Task updated); }
+    public interface Save { void save(Task original, Task updated, LocalDate planned); }
 
     private final Context context;
     private final Board board;
@@ -35,6 +35,7 @@ public final class TaskEditor {
     private final LinearLayout commentsPanel;
     private final LinearLayout linkPanel;
     private final TextView closedButton;
+    private final TextView planButton;
     private final ArrayList<Task.Comment> comments;
     private final Map<Task.Relation, List<UUID>> links = new EnumMap<>(Task.Relation.class);
     private Task.Status status;
@@ -42,11 +43,13 @@ public final class TaskEditor {
     private LocalDate due;
     private LocalDate after;
     private LocalDate closedOn;
+    private LocalDate planned;
 
-    public TaskEditor(Context context, Board board, Task task, Runnable back, Save save) {
+    public TaskEditor(Context context, Board board, Task task, LocalDate dayForNew, Runnable back, Save save) {
         this.context = context;
         this.board = board;
         original = task;
+        planned = dayForNew != null && !dayForNew.isBefore(LocalDate.now()) ? dayForNew : null;
         id = task == null ? UUID.randomUUID() : task.id();
         comments = new ArrayList<>(task == null ? List.of() : task.comments());
         if (task != null) task.links().forEach((type, ids) -> links.put(type, new ArrayList<>(ids)));
@@ -95,6 +98,12 @@ public final class TaskEditor {
                     updateClosed();
                 }));
         Form.add(form.body, closedButton);
+        planButton = Ui.action(context, "", () -> CalendarDialog.show(context, planned, true,
+                board, LocalDate.now(), date -> {
+                    planned = date;
+                    updateClosed();
+                }));
+        Form.add(form.body, planButton);
         updateClosed();
 
         details = form.field("Подробности", task == null ? "" : task.details(), true);
@@ -131,6 +140,8 @@ public final class TaskEditor {
     private void updateClosed() {
         closedButton.setVisibility(status == Task.Status.OPEN ? View.GONE : View.VISIBLE);
         closedButton.setText(context.getString(R.string.closed_date, closedOn));
+        planButton.setVisibility(status == Task.Status.OPEN ? View.VISIBLE : View.GONE);
+        planButton.setText(planned == null ? "Запланировать" : context.getString(R.string.planned_date, planned));
     }
 
     private void save(Save callback) {
@@ -145,7 +156,7 @@ public final class TaskEditor {
             Task updated = base.edit(title.text(), details.text(), motivation.text(), due, after, location, comments, links)
                     .changeStatus(status, closedOn, now);
             Dialogs.dismissKeyboard(title.input());
-            callback.save(original, updated);
+            callback.save(original, updated, status == Task.Status.OPEN ? planned : null);
         } catch (IllegalArgumentException ex) {
             new AlertDialog.Builder(context).setMessage(ex.getMessage()).setPositiveButton("ОК", null).show();
         }
