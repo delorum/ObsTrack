@@ -40,7 +40,7 @@ public final class TrackRepositoryTest {
                 "Причина", null, null, parent.location(), List.of(comment),
                 Map.of(Task.Relation.CHILDREN, List.of(child.id()),
                         Task.Relation.RELATED, List.of(related.id()), Task.Relation.DUPLICATES, List.of(child.id())));
-        repo.save(parent, linked, TODAY);
+        repo.save(parent, linked, TODAY, NOW);
         reopen();
         assertEquals(linked, board().task(parent.id()));
         assertEquals(List.of(parent.id()), board().task(child.id()).linked(Task.Relation.PARENTS));
@@ -48,7 +48,7 @@ public final class TrackRepositoryTest {
         assertEquals(List.of(parent.id()), board().task(related.id()).linked(Task.Relation.RELATED));
         Task renamed = linked.edit("Переименовано", linked.details(), linked.motivation(), null,
                 null, linked.location(), List.of(), Map.of(Task.Relation.CHILDREN, List.of(child.id())));
-        repo.save(linked, renamed, null);
+        repo.save(linked, renamed, null, NOW);
         assertTrue(vault.read(Paths.task(child)).contains("|Переименовано]]"));
         assertTrue(vault.read(Paths.plan(TODAY)).contains("|Переименовано]]"));
         reopen();
@@ -100,6 +100,38 @@ public final class TrackRepositoryTest {
         assertFalse(ids(board().searchBacklog("", Set.of())).contains(hidden.id()));
         repo.move(prefix.id(), null, null);
         assertEquals(prefix.id(), board().searchBacklog("", Set.of()).get(1).id());
+    }
+
+    @Test public void expiredClosedTaskCannotReopenThroughQuickActionOrEditor() throws Exception {
+        Task task = create("Просроченная", "Дача", TODAY, null);
+        var tomorrow = NOW.plusDays(1);
+        repo.refresh(tomorrow);
+        reopen();
+        Task closed = board().task(task.id());
+        assertEquals(Task.Status.CANCELLED, closed.status());
+        assertThrows(IOException.class, () -> repo.status(task.id(), Task.Status.OPEN, null, tomorrow));
+        Task withoutDeadline = closed.edit(closed.title(), closed.details(), closed.motivation(), null,
+                closed.after(), closed.location(), closed.comments(), closed.links());
+        assertThrows(IOException.class, () -> repo.save(closed,
+                withoutDeadline.changeStatus(Task.Status.OPEN, null, tomorrow), null, tomorrow));
+        assertThrows(IOException.class, () -> repo.save(closed, withoutDeadline, null, tomorrow));
+        assertEquals(closed, board().task(task.id()));
+        assertEquals(List.of(), board().searchBacklog("Просроченная", Set.of("Дача")));
+    }
+
+    @Test public void allClosedStatusesLeaveBacklogAndAnUnexpiredTaskCanBeReopened() throws Exception {
+        for (Task.Status status : List.of(Task.Status.DONE, Task.Status.CANCELLED, Task.Status.DUPLICATE)) {
+            Task task = create("Проверка " + status, "Дача", TODAY, null);
+            repo.status(task.id(), status, TODAY, NOW);
+            reopen();
+            assertEquals(List.of(), board().searchBacklog("Проверка", Set.of("Дача")));
+            assertFalse(vault.read(Paths.BACKLOG).contains(task.id().toString()));
+            assertTrue(ids(board().closed(TODAY)).contains(task.id()));
+        }
+        Task task = create("До конца дня", "Дача", TODAY, null);
+        repo.status(task.id(), Task.Status.DONE, TODAY, NOW);
+        repo.status(task.id(), Task.Status.OPEN, null, NOW.plusMinutes(1));
+        assertEquals(List.of(task.id()), ids(board().searchBacklog("До конца", Set.of("Дача"))));
     }
 
     @Test public void expiresAfterDeadlineAndProducesOnlyOneOpenTaskPerTrigger() throws Exception {
@@ -188,7 +220,7 @@ public final class TrackRepositoryTest {
     private Task create(String title, String place, LocalDate due, LocalDate after) throws Exception {
         Task base = Task.create(UUID.randomUUID(), title, place, NOW, due, null);
         Task task = base.edit(title, "", "", due, after, place, List.of(), Map.of());
-        repo.save(null, task, null);
+        repo.save(null, task, null, NOW);
         return task;
     }
 

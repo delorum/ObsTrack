@@ -103,5 +103,9 @@ public record Task(UUID id, String title, String details, String motivation, Sta
         return edit(title, details, motivation, due, after, location, comments, changed);
     }
 
+    public boolean deadlinePassed(LocalDate today) { return due != null && today.isAfter(due); }
+
+    public boolean reopeningLocked(LocalDate today) { return status != Status.OPEN && deadlinePassed(today); }
+
     public List<UUID> linked(Relation type) { return links.getOrDefault(type, List.of()); }
 }

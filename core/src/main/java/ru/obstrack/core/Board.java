@@ -44,6 +44,8 @@ public final class Board {
         upcoming.replaceAll((id, dates) -> List.copyOf(dates));
     }
 
+    public LocalDate today() { return today; }
+
     public Task task(UUID id) { return tasks.get(id); }
     public List<LocalDate> upcoming(UUID id) { return upcoming.getOrDefault(id, List.of()); }
 
@@ -61,6 +63,7 @@ public final class Board {
         var matches = new ArrayList<Match>();
         for (UUID id : backlog) {
             Task task = tasks.get(id);
+            if (task.status() != Task.Status.OPEN) continue;
             if (task.after() != null && !today.isAfter(task.after())) continue;
             if (!places.isEmpty() && !places.contains(task.location())) continue;
             int match = rank(titles.get(id), key);

@@ -52,7 +52,7 @@ public final class MainActivity extends AppCompatActivity implements BoardScreen
                 try {
                     getContentResolver().takePersistableUriPermission(selected,
                             Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
-                    load(selected);
+                    load(selected, false);
                 } catch (RuntimeException error) {
                     showError(error);
                 }
@@ -83,12 +83,12 @@ public final class MainActivity extends AppCompatActivity implements BoardScreen
         });
         String previous = getPreferences(MODE_PRIVATE).getString(VAULT, null);
         settings();
-        if (previous != null) load(Uri.parse(previous));
+        if (previous != null) load(Uri.parse(previous), false);
     }
 
     @Override protected void onResume() {
         super.onResume();
-        if (board != null && page == Page.BOARD && !LocalDate.now().equals(processedDate)) refresh();
+        if (board != null && page == Page.BOARD && !LocalDate.now().equals(processedDate)) load(vault, false);
     }
 
     @Override protected void onDestroy() {
@@ -107,10 +107,10 @@ public final class MainActivity extends AppCompatActivity implements BoardScreen
     }
 
     @Override public void refresh() {
-        if (!busy && vault != null) load(vault);
+        if (!busy && vault != null) load(vault, true);
     }
 
-    private void load(Uri selected) {
+    private void load(Uri selected, boolean returnToday) {
         if (busy) return;
         boolean sameVault = selected.equals(vault);
         setBusy(true);
@@ -133,7 +133,8 @@ public final class MainActivity extends AppCompatActivity implements BoardScreen
                         screen = new BoardScreen(this, this, search);
                     }
                     setBusy(false);
-                    publish(snapshot);
+                    board = snapshot;
+                    screen.board(snapshot, returnToday);
                     showBoard();
                     notifyRefresh(changes);
                 });
@@ -156,7 +157,7 @@ public final class MainActivity extends AppCompatActivity implements BoardScreen
     @Override public void edit(Task task, LocalDate planned) {
         if (busy || board == null) return;
         var editor = new TaskEditor(this, board, task, this::showBoard,
-                (original, updated) -> mutate(repo -> repo.save(original, updated, planned), this::showBoard));
+                (original, updated) -> mutate(repo -> repo.save(original, updated, planned, OffsetDateTime.now()), this::showBoard));
         show(Page.TASK, editor.view());
     }
 
@@ -247,7 +248,7 @@ public final class MainActivity extends AppCompatActivity implements BoardScreen
 
     private void publish(Board snapshot) {
         board = snapshot;
-        screen.board(snapshot);
+        screen.board(snapshot, false);
     }
 
     private void notifyRefresh(TrackRepository.Refresh changes) {

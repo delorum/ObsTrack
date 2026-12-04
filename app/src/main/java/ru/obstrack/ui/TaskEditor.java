@@ -61,7 +61,11 @@ public final class TaskEditor {
         title = form.field("Заголовок", task == null ? "" : task.title(), false);
         var selectors = Ui.row(context);
         var statusButton = Ui.action(context, status.label, () -> {});
-        statusButton.setOnClickListener(v -> Form.select(context, List.of(Task.Status.values()), status, value -> {
+        boolean reopeningLocked = task != null && task.reopeningLocked(LocalDate.now());
+        var statuses = reopeningLocked
+                ? List.of(Task.Status.DONE, Task.Status.CANCELLED, Task.Status.DUPLICATE)
+                : List.of(Task.Status.values());
+        statusButton.setOnClickListener(v -> Form.select(context, statuses, status, value -> {
             status = value;
             statusButton.setText(value.label);
             if (value != Task.Status.OPEN && closedOn == null) closedOn = LocalDate.now();
@@ -77,7 +81,9 @@ public final class TaskEditor {
         Form.add(form.body, selectors);
 
         var dates = Ui.row(context);
-        Ui.add(dates, Form.date(context, "Сделать до", due, true, value -> due = value), 0, Ui.WRAP, 1);
+        var deadline = Form.date(context, "Сделать до", due, true, value -> due = value);
+        deadline.setEnabled(!reopeningLocked);
+        Ui.add(dates, deadline, 0, Ui.WRAP, 1);
         Ui.add(dates, Form.date(context, "Сделать после", after, true, value -> after = value), 0, Ui.WRAP, 1);
         Form.add(form.body, dates);
 

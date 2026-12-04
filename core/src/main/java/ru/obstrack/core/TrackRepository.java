@@ -47,9 +47,17 @@ public final class TrackRepository {
         return new Board(data, today);
     }
 
-    public void save(Task original, Task updated, LocalDate planned) throws IOException {
+    public void save(Task original, Task updated, LocalDate planned, OffsetDateTime now) throws IOException {
         if (!Objects.equals(data.tasks.get(updated.id()), original))
             throw new IOException("Задача уже изменилась. Откройте её заново.");
+        LocalDate today = now.toLocalDate();
+        if (original != null && original.status() != Task.Status.OPEN) {
+            if (updated.status() == Task.Status.OPEN
+                    && (original.reopeningLocked(today) || updated.deadlinePassed(today)))
+                throw new IOException("Срок истёк. Задачу нельзя переоткрыть.");
+            if (original.reopeningLocked(today) && !Objects.equals(original.due(), updated.due()))
+                throw new IOException("Срок закрытой задачи уже истёк.");
+        }
         if (!data.locations.contains(updated.location())) throw new IOException("Местоположение больше не существует");
         var edit = new VaultEdit(data, journal);
         edit.put(updated);
@@ -59,7 +67,7 @@ public final class TrackRepository {
 
     public void status(UUID id, Task.Status status, LocalDate closedOn, OffsetDateTime now) throws IOException {
         Task original = require(id);
-        save(original, original.changeStatus(status, closedOn, now), null);
+        save(original, original.changeStatus(status, closedOn, now), null, now);
     }
 
     public void schedule(UUID id, LocalDate date, boolean add) throws IOException {
@@ -105,7 +113,7 @@ public final class TrackRepository {
         Map<UUID, List<Task>> history = new HashMap<>();
         for (Task current : data.tasks.values()) {
             Task task = current;
-            if (task.status() == Task.Status.OPEN && task.due() != null && today.isAfter(task.due())) {
+            if (task.status() == Task.Status.OPEN && task.deadlinePassed(today)) {
                 task = task.changeStatus(Task.Status.CANCELLED, today, now);
                 edit.put(task);
                 cancelled++;

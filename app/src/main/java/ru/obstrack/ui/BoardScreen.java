@@ -101,7 +101,6 @@ public final class BoardScreen implements BoardRows.Actions {
         dateLabel.setGravity(Gravity.CENTER);
         Ui.add(dayBar, dateLabel, 0, Ui.WRAP, 1);
         Ui.icon(dayBar, Ui.icon(context, R.drawable.ic_right, "Следующий день", () -> showDay(day.plusDays(1))));
-        Ui.icon(dayBar, Ui.icon(context, R.drawable.ic_today, "Сегодня", () -> showDay(LocalDate.now())));
         root.addView(dayBar);
 
         content = new CoordinatorLayout(context);
@@ -187,10 +186,16 @@ public final class BoardScreen implements BoardRows.Actions {
         root.setAlpha(value ? .76f : 1f);
     }
 
-    public void board(Board value) {
+    public void board(Board value, boolean returnToday) {
         board = value;
         placeFilter.retainAll(value.locations);
-        updateSearch(false);
+        if (returnToday) {
+            backlog = false;
+            showDay(value.today());
+        } else {
+            if (backlog) render();
+            updateSearch(false);
+        }
     }
 
     public void restoreRows() { render(); }
@@ -274,8 +279,8 @@ public final class BoardScreen implements BoardRows.Actions {
         var items = new ArrayList<BoardRows.Row>();
         if (backlog) {
             for (int i = 0; i < Math.min(pageSize, matches.size()); i++) {
-                Task task = matches.get(i);
-                items.add(row(task, true));
+                Task task = board.task(matches.get(i).id());
+                if (task != null && task.status() == Task.Status.OPEN) items.add(row(task, true));
             }
             if (items.isEmpty()) items.add(BoardRows.Row.message("Задач нет"));
         } else {
@@ -308,7 +313,7 @@ public final class BoardScreen implements BoardRows.Actions {
                 hints.add("В плане: " + String.join(", ", names) + (dates.size() > 2 ? " +" + (dates.size() - 2) : ""));
             }
         }
-        return BoardRows.Row.task(task, String.join(" · ", hints), urgent, expanded.contains(task.id()));
+        return BoardRows.Row.task(task, String.join(" · ", hints), urgent, expanded.contains(task.id()), task.reopeningLocked(board.today()));
     }
 
     @Override public void toggle(Task task) {
@@ -327,11 +332,11 @@ public final class BoardScreen implements BoardRows.Actions {
     }
 
     @Override public void done(Task task) {
-        if (!busy) actions.status(task, task.status() == Task.Status.OPEN ? Task.Status.DONE : Task.Status.OPEN);
+        if (!busy && !task.reopeningLocked(LocalDate.now())) actions.status(task, task.status() == Task.Status.OPEN ? Task.Status.DONE : Task.Status.OPEN);
     }
 
     @Override public void statusMenu(Task task) {
-        if (busy) return;
+        if (busy || task.reopeningLocked(LocalDate.now())) return;
         if (task.status() != Task.Status.OPEN) {
             Dialogs.menu(context, new String[]{"Не сделано"}, index -> actions.status(task, Task.Status.OPEN));
         } else {

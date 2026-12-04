@@ -29,12 +29,12 @@ final class BoardRows extends RecyclerView.Adapter<BoardRows.Holder> {
         void toggleClosed();
     }
 
-    record Row(Task task, String label, boolean urgent, boolean expanded, int type) {
-        static Row task(Task task, String hint, boolean urgent, boolean expanded) {
-            return new Row(task, hint, urgent, expanded, 0);
+    record Row(Task task, String label, boolean urgent, boolean expanded, boolean reopeningLocked, int type) {
+        static Row task(Task task, String hint, boolean urgent, boolean expanded, boolean reopeningLocked) {
+            return new Row(task, hint, urgent, expanded, reopeningLocked, 0);
         }
-        static Row heading(String title, boolean expanded) { return new Row(null, title, false, expanded, 1); }
-        static Row message(String title) { return new Row(null, title, false, false, 2); }
+        static Row heading(String title, boolean expanded) { return new Row(null, title, false, expanded, false, 1); }
+        static Row message(String title) { return new Row(null, title, false, false, false, 2); }
         Object key() { return task == null ? type : task.id(); }
     }
 
@@ -90,7 +90,7 @@ final class BoardRows extends RecyclerView.Adapter<BoardRows.Holder> {
         for (int pos = 0; pos < items.size(); pos++) {
             var item = items.get(pos);
             if (!id.equals(item.key())) continue;
-            items.set(pos, Row.task(item.task, item.label, item.urgent, value));
+            items.set(pos, Row.task(item.task, item.label, item.urgent, value, item.reopeningLocked));
             notifyItemChanged(pos);
             return;
         }
@@ -166,6 +166,7 @@ final class BoardRows extends RecyclerView.Adapter<BoardRows.Holder> {
             hint.setTextColor(row.urgent ? Ui.RED : Ui.SECONDARY);
             expand.setRotation(row.expanded ? 180 : 0);
             expand.setContentDescription(row.expanded ? "Свернуть подробности" : "Показать подробности");
+            done.setVisibility(row.reopeningLocked ? View.INVISIBLE : View.VISIBLE);
             done.setImageResource(task.status() == Task.Status.OPEN ? R.drawable.ic_complete : R.drawable.ic_reopen);
             done.setContentDescription(task.status() == Task.Status.OPEN ? "Отметить сделанным" : "Отметить несделанным");
             details.setVisibility(row.expanded ? View.VISIBLE : View.GONE);
