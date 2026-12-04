@@ -60,18 +60,20 @@ public final class TaskEditor {
         form.icon(R.drawable.ic_save, "Сохранить задачу", () -> save(save));
         title = form.field("Заголовок", task == null ? "" : task.title(), false);
         var selectors = Ui.row(context);
-        var statusButton = Ui.action(context, status.label, () -> {});
         boolean reopeningLocked = task != null && task.reopeningLocked(LocalDate.now());
-        var statuses = reopeningLocked
-                ? List.of(Task.Status.DONE, Task.Status.CANCELLED, Task.Status.DUPLICATE)
-                : List.of(Task.Status.values());
-        statusButton.setOnClickListener(v -> Form.select(context, statuses, status, value -> {
-            status = value;
-            statusButton.setText(value.label);
-            if (value != Task.Status.OPEN && closedOn == null) closedOn = LocalDate.now();
-            updateClosed();
-        }));
-        Ui.add(selectors, statusButton, 0, Ui.WRAP, 1);
+        if (task != null) {
+            var statusButton = Ui.action(context, status.label, () -> {});
+            var statuses = reopeningLocked
+                    ? List.of(Task.Status.DONE, Task.Status.CANCELLED, Task.Status.DUPLICATE)
+                    : List.of(Task.Status.values());
+            statusButton.setOnClickListener(v -> Form.select(context, statuses, status, value -> {
+                status = value;
+                statusButton.setText(value.label);
+                if (value != Task.Status.OPEN && closedOn == null) closedOn = LocalDate.now();
+                updateClosed();
+            }));
+            Ui.add(selectors, statusButton, 0, Ui.WRAP, 1);
+        }
         var placeButton = Ui.action(context, location, () -> {});
         placeButton.setOnClickListener(v -> Form.select(context, board.locations, location, value -> {
             location = value;

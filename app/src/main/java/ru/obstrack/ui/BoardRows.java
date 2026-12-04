@@ -24,17 +24,17 @@ final class BoardRows extends RecyclerView.Adapter<BoardRows.Holder> {
         void toggle(Task task);
         void edit(Task task);
         boolean startDrag(RecyclerView.ViewHolder holder);
-        void done(Task task);
+        void primaryAction(Task task);
         void statusMenu(Task task);
         void toggleClosed();
     }
 
-    record Row(Task task, String label, boolean urgent, boolean expanded, boolean reopeningLocked, int type) {
-        static Row task(Task task, String hint, boolean urgent, boolean expanded, boolean reopeningLocked) {
-            return new Row(task, hint, urgent, expanded, reopeningLocked, 0);
+    record Row(Task task, String label, boolean urgent, boolean expanded, boolean reopeningLocked, boolean backlog, int type) {
+        static Row task(Task task, String hint, boolean urgent, boolean expanded, boolean reopeningLocked, boolean backlog) {
+            return new Row(task, hint, urgent, expanded, reopeningLocked, backlog, 0);
         }
-        static Row heading(String title, boolean expanded) { return new Row(null, title, false, expanded, false, 1); }
-        static Row message(String title) { return new Row(null, title, false, false, false, 2); }
+        static Row heading(String title, boolean expanded) { return new Row(null, title, false, expanded, false, false, 1); }
+        static Row message(String title) { return new Row(null, title, false, false, false, false, 2); }
         Object key() { return task == null ? type : task.id(); }
     }
 
@@ -90,7 +90,7 @@ final class BoardRows extends RecyclerView.Adapter<BoardRows.Holder> {
         for (int pos = 0; pos < items.size(); pos++) {
             var item = items.get(pos);
             if (!id.equals(item.key())) continue;
-            items.set(pos, Row.task(item.task, item.label, item.urgent, value, item.reopeningLocked));
+            items.set(pos, Row.task(item.task, item.label, item.urgent, value, item.reopeningLocked, item.backlog));
             notifyItemChanged(pos);
             return;
         }
@@ -102,7 +102,7 @@ final class BoardRows extends RecyclerView.Adapter<BoardRows.Holder> {
         private TextView hint;
         private TextView details;
         private ImageButton expand;
-        private ImageButton done;
+        private ImageButton primary;
         private Row row;
 
         Holder(ViewGroup parent, int type, Actions actions) {
@@ -135,12 +135,12 @@ final class BoardRows extends RecyclerView.Adapter<BoardRows.Holder> {
             text.setOnClickListener(v -> actions.edit(row.task));
             text.setOnLongClickListener(v -> actions.startDrag(this));
             Ui.add(main, text, 0, Ui.WRAP, 1);
-            done = Ui.icon(context, R.drawable.ic_complete, "Сделано", () -> actions.done(row.task));
-            done.setOnLongClickListener(v -> {
+            primary = Ui.icon(context, R.drawable.ic_complete, "Сделано", () -> actions.primaryAction(row.task));
+            primary.setOnLongClickListener(v -> {
                 actions.statusMenu(row.task);
                 return true;
             });
-            Ui.icon(main, done);
+            Ui.icon(main, primary);
             details = Ui.label(context, "", 14);
             Ui.pad(details, 12, 8);
             details.setTextColor(Ui.SECONDARY);
@@ -166,9 +166,16 @@ final class BoardRows extends RecyclerView.Adapter<BoardRows.Holder> {
             hint.setTextColor(row.urgent ? Ui.RED : Ui.SECONDARY);
             expand.setRotation(row.expanded ? 180 : 0);
             expand.setContentDescription(row.expanded ? "Свернуть подробности" : "Показать подробности");
-            done.setVisibility(row.reopeningLocked ? View.INVISIBLE : View.VISIBLE);
-            done.setImageResource(task.status() == Task.Status.OPEN ? R.drawable.ic_complete : R.drawable.ic_reopen);
-            done.setContentDescription(task.status() == Task.Status.OPEN ? "Отметить сделанным" : "Отметить несделанным");
+            primary.setVisibility(row.reopeningLocked ? View.INVISIBLE : View.VISIBLE);
+            primary.setLongClickable(!row.backlog);
+            if (row.backlog) {
+                primary.setImageResource(R.drawable.ic_schedule_today);
+                primary.setContentDescription("В план на сегодня");
+            } else {
+                primary.setImageResource(task.status() == Task.Status.OPEN ? R.drawable.ic_complete : R.drawable.ic_reopen);
+                primary.setContentDescription(task.status() == Task.Status.OPEN
+                        ? "Отметить сделанным" : "Отметить несделанным");
+            }
             details.setVisibility(row.expanded ? View.VISIBLE : View.GONE);
             if (row.expanded) {
                 var parts = new ArrayList<String>();

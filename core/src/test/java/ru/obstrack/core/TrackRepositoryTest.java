@@ -102,6 +102,22 @@ public final class TrackRepositoryTest {
         assertEquals(prefix.id(), board().searchBacklog("", Set.of()).get(1).id());
     }
 
+    @Test public void newTaskStartsOpenAndAddingItToTodayDoesNotCloseOrDuplicateIt() throws Exception {
+        Task task = Task.create(UUID.randomUUID(), "Добавить на сегодня", "Любое", NOW, null, null);
+        for (Task.Status status : List.of(Task.Status.DONE, Task.Status.CANCELLED, Task.Status.DUPLICATE)) {
+            assertThrows(IOException.class, () -> repo.save(null, task.changeStatus(status, TODAY, NOW), TODAY, NOW));
+        }
+        assertNull(board().task(task.id()));
+        repo.save(null, task, null, NOW);
+        repo.schedule(task.id(), TODAY, true);
+        repo.schedule(task.id(), TODAY, true);
+        reopen();
+        assertEquals(Task.Status.OPEN, board().task(task.id()).status());
+        assertEquals(List.of(task.id()), ids(board().planned(TODAY)));
+        assertEquals(List.of(task.id()), ids(board().searchBacklog(task.title(), Set.of())));
+        assertTrue(board().closed(TODAY).isEmpty());
+    }
+
     @Test public void expiredClosedTaskCannotReopenThroughQuickActionOrEditor() throws Exception {
         Task task = create("Просроченная", "Дача", TODAY, null);
         var tomorrow = NOW.plusDays(1);

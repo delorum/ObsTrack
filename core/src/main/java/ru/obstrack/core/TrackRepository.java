@@ -50,6 +50,8 @@ public final class TrackRepository {
     public void save(Task original, Task updated, LocalDate planned, OffsetDateTime now) throws IOException {
         if (!Objects.equals(data.tasks.get(updated.id()), original))
             throw new IOException("Задача уже изменилась. Откройте её заново.");
+        if (original == null && updated.status() != Task.Status.OPEN)
+            throw new IOException("Новая задача должна быть в статусе «Не сделано».");
         LocalDate today = now.toLocalDate();
         if (original != null && original.status() != Task.Status.OPEN) {
             if (updated.status() == Task.Status.OPEN
