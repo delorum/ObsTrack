@@ -32,6 +32,8 @@ final class BoardGestures extends ItemTouchHelper.SimpleCallback {
 
     @Override public boolean isLongPressDragEnabled() { return false; }
 
+    @Override public float getSwipeThreshold(RecyclerView.ViewHolder holder) { return .2f; }
+
     @Override public int getMovementFlags(RecyclerView recycler, RecyclerView.ViewHolder holder) {
         Task task = rows.taskAt(holder.getAdapterPosition());
         if (!actions.enabled() || task == null || task.status() != Task.Status.OPEN) return 0;
