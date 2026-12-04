@@ -8,6 +8,8 @@ import java.util.Map;
 final class MemoryVault implements Storage, Journal.Buffer {
     final Map<String, String> files = new LinkedHashMap<>();
     final Map<String, Kind> entries = new LinkedHashMap<>();
+    final Map<String, Integer> revisions = new LinkedHashMap<>();
+    final ArrayList<String> readFiles = new ArrayList<>();
     final ArrayList<String> written = new ArrayList<>();
     String failing;
     String payload;
@@ -30,11 +32,19 @@ final class MemoryVault implements Storage, Journal.Buffer {
         entries.put(path, Kind.DIRECTORY);
     }
 
-    @Override public String read(String path) { return files.get(path); }
+    @Override public String revision(String path) {
+        return files.containsKey(path) ? String.valueOf(revisions.get(path)) : null;
+    }
+
+    @Override public String read(String path) {
+        readFiles.add(path);
+        return files.get(path);
+    }
 
     @Override public void write(String path, String content) throws IOException {
         mkdirs(parent(path));
         entries.put(path, Kind.FILE);
+        revisions.merge(path, 1, Integer::sum);
         if (path.equals(failing)) {
             files.put(path, content.substring(0, content.length() / 2));
             throw new IOException("Сбой записи");

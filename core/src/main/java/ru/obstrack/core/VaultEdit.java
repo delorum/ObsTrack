@@ -92,6 +92,8 @@ final class VaultEdit {
     void trigger(UUID id, Trigger value) { triggers.put(id, value); }
 
     void commit() throws IOException {
+        var closedIndex = updatedClosedIndex();
+        if (closedIndex != null) write(Paths.CLOSED, ClosedIndex.write(closedIndex));
         changed.values().forEach(task -> write(Paths.task(task), Markdown.task(task, this::task)));
         triggers.forEach((id, value) -> write(Paths.trigger(id), value == null ? null : Markdown.trigger(value)));
         if (backlog != null) write(Paths.BACKLOG, Markdown.index(VaultData.BACKLOG_HEADING, backlog, this::task));
@@ -102,6 +104,7 @@ final class VaultEdit {
                 : Markdown.index(VaultData.RESULT_HEADING, ids, this::task)));
         journal.commit(writes);
         data.tasks.putAll(changed);
+        if (closedIndex != null) data.closedIndex = Map.copyOf(closedIndex);
         triggers.forEach((id, value) -> {
             if (value == null) data.triggers.remove(id);
             else data.triggers.put(id, value);
@@ -111,9 +114,22 @@ final class VaultEdit {
         update(data.plans, plans);
         update(data.results, results);
         for (Journal.Change write : writes) {
+            data.taskRevisions.remove(write.path());
             if (write.after() == null) data.raw.remove(write.path());
             else data.raw.put(write.path(), write.after());
         }
+    }
+
+    private Map<UUID, ClosedIndex.Entry> updatedClosedIndex() {
+        Map<UUID, ClosedIndex.Entry> updated = null;
+        for (Task task : changed.values()) {
+            var entry = ClosedIndex.Entry.from(task);
+            if (Objects.equals(entry, data.closedIndex.get(task.id()))) continue;
+            if (updated == null) updated = new LinkedHashMap<>(data.closedIndex);
+            if (entry == null) updated.remove(task.id());
+            else updated.put(task.id(), entry);
+        }
+        return updated;
     }
 
     private void write(String path, String value) {

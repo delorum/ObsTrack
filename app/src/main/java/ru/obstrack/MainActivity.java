@@ -113,13 +113,14 @@ public final class MainActivity extends AppCompatActivity implements BoardScreen
     private void load(Uri selected, boolean returnToday) {
         if (busy) return;
         boolean sameVault = selected.equals(vault);
+        var previous = sameVault ? repository : null;
         setBusy(true);
         var now = OffsetDateTime.now();
         io.execute(() -> {
             try {
                 var store = new SafStorage(getContentResolver(), selected);
                 var next = new TrackRepository(store, new RecoveryBuffer(getFilesDir(), selected.toString()));
-                next.open(now);
+                next.open(now, previous);
                 var changes = next.refresh(now);
                 var snapshot = next.board(now.toLocalDate());
                 runOnUiThread(() -> {

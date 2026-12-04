@@ -24,6 +24,73 @@ public final class TrackRepositoryTest {
         reopen();
     }
 
+    @Test public void buildsMissingClosedIndexAndKeepsItInSyncWithTaskChanges() throws Exception {
+        Task active = create("Открытая");
+        Task item = create("Закрытая [задача] | тест");
+        repo.status(item.id(), Task.Status.DONE, TODAY, NOW);
+        vault.delete(Paths.CLOSED);
+        reopen();
+        String markdown = vault.read(Paths.CLOSED);
+        assertTrue(markdown.contains(Markdown.wiki(item.id(), item.title())));
+        var entry = ClosedIndex.read(markdown).get(item.id());
+        assertEquals(item.title(), entry.title());
+        assertEquals(TODAY, entry.date());
+        assertEquals(Task.Status.DONE, entry.status());
+        assertFalse(ClosedIndex.read(markdown).containsKey(active.id()));
+        assertEquals(item.id(), board().searchLinks(item.title(), active.id(), Set.of()).get(0).id());
+
+        Task closed = board().task(item.id());
+        Task edited = closed.edit("Новое имя", closed.details(), closed.motivation(), null,
+                null, closed.location(), closed.comments(), closed.links())
+                .changeStatus(Task.Status.DUPLICATE, TODAY.minusDays(1), NOW);
+        repo.save(closed, edited, null, NOW);
+        entry = ClosedIndex.read(vault.read(Paths.CLOSED)).get(item.id());
+        assertEquals("Новое имя", entry.title());
+        assertEquals(TODAY.minusDays(1), entry.date());
+        assertEquals(Task.Status.DUPLICATE, entry.status());
+        repo.status(item.id(), Task.Status.OPEN, null, NOW);
+        assertTrue(ClosedIndex.read(vault.read(Paths.CLOSED)).isEmpty());
+        assertEquals(Task.Status.OPEN, board().task(item.id()).status());
+    }
+
+    @Test public void refreshSkipsUnchangedClosedBodiesAndReadsExternalEdits() throws Exception {
+        Task active = create("Открытая");
+        Task archived = create("Архивная");
+        repo.status(archived.id(), Task.Status.DONE, TODAY, NOW);
+        reopen();
+        vault.readFiles.clear();
+        var next = new TrackRepository(vault, vault);
+        next.open(NOW, repo);
+        assertTrue(vault.readFiles.contains(Paths.CLOSED));
+        assertTrue(vault.readFiles.contains(Paths.task(active)));
+        assertFalse(vault.readFiles.contains(Paths.task(archived)));
+
+        var path = Paths.task(archived);
+        vault.write(path, vault.read(path).replace("## Подробности\n\n", "## Подробности\n\nВнешнее изменение\n"));
+        vault.readFiles.clear();
+        var afterExternalChange = new TrackRepository(vault, vault);
+        afterExternalChange.open(NOW, next);
+        assertTrue(vault.readFiles.contains(path));
+        assertTrue(afterExternalChange.board(TODAY).task(archived.id()).details().contains("Внешнее изменение"));
+    }
+
+    @Test public void repeatAfterDoneUsesPersistedClosedTriggerAndDate() throws Exception {
+        var trigger = new Trigger(UUID.randomUUID(), "Индекс повтора", "Любое", Trigger.Mode.AFTER_DONE,
+                Trigger.Unit.DAYS, 7, TODAY, null);
+        repo.saveTrigger(trigger);
+        repo.refresh(NOW);
+        Task first = byTrigger(trigger.id()).get(0);
+        repo.status(first.id(), Task.Status.DONE, TODAY.plusDays(2), NOW.plusDays(2));
+        var entry = ClosedIndex.read(vault.read(Paths.CLOSED)).get(first.id());
+        assertEquals(trigger.id(), entry.trigger());
+        assertEquals(TODAY.plusDays(2), entry.date());
+        reopen();
+        repo.refresh(NOW.plusDays(8));
+        assertTrue(byTrigger(trigger.id()).isEmpty());
+        repo.refresh(NOW.plusDays(9));
+        assertEquals(1, byTrigger(trigger.id()).size());
+    }
+
     @Test public void initialVaultContainsEditableTriggersButRejectsForeignFiles() throws Exception {
         assertEquals(24, board().triggers.size());
         vault.write("Tracker/чужая заметка.md", "Содержимое");
@@ -231,14 +298,14 @@ public final class TrackRepositoryTest {
     @Test public void afterDoneUsesActualCompletionAndCalendarClampsShortMonths() throws Exception {
         var setup = new Trigger(UUID.randomUUID(), "Интервал", "Любое", Trigger.Mode.AFTER_DONE,
                 Trigger.Unit.DAYS, 7, TODAY, null);
-        assertEquals(TODAY, setup.nextSlot(TODAY, List.of()));
+        assertEquals(TODAY, setup.nextSlot(TODAY, false, null));
         Task done = Task.create(UUID.randomUUID(), "Интервал", "Любое", NOW, null, setup.id())
                 .changeStatus(Task.Status.DONE, TODAY.plusDays(2), NOW.plusDays(2));
-        assertNull(setup.nextSlot(TODAY.plusDays(8), List.of(done)));
-        assertEquals(TODAY.plusDays(9), setup.nextSlot(TODAY.plusDays(9), List.of(done)));
+        assertNull(setup.nextSlot(TODAY.plusDays(8), false, done.closedOn()));
+        assertEquals(TODAY.plusDays(9), setup.nextSlot(TODAY.plusDays(9), false, done.closedOn()));
         var annual = new Trigger(UUID.randomUUID(), "Год", "Любое", Trigger.Mode.CALENDAR,
                 Trigger.Unit.YEARS, 1, LocalDate.parse("2024-02-29"), null);
-        assertEquals(LocalDate.parse("2025-02-28"), annual.nextSlot(LocalDate.parse("2025-02-28"), List.of()));
+        assertEquals(LocalDate.parse("2025-02-28"), annual.nextSlot(LocalDate.parse("2025-02-28"), false, null));
     }
 
     @Test public void failedBatchRecoversTruncatedWriteWithoutDuplicateEntries() throws Exception {

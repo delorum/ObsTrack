@@ -137,7 +137,7 @@ final class Markdown {
 
     static List<String> locations(String input) { return list(input, "Местоположения"); }
 
-    private static List<String> list(String input, String heading) {
+    static List<String> list(String input, String heading) {
         var lines = input.lines().filter(line -> !line.isBlank()).collect(toList());
         if (lines.isEmpty() || !lines.get(0).equals("# " + heading))
             throw new IllegalArgumentException("Ожидается заголовок «" + heading + "»");
@@ -152,7 +152,7 @@ final class Markdown {
         return List.copyOf(result);
     }
 
-    private static UUID link(String text) {
+    static UUID link(String text) {
         var match = WIKI.matcher(text);
         if (!match.matches()) throw new IllegalArgumentException("Некорректная ссылка: " + text);
         UUID id = UUID.fromString(match.group(2));
@@ -162,8 +162,12 @@ final class Markdown {
     }
 
     private static String wiki(Task task) {
-        String path = Paths.task(task);
-        String alias = task.title().replace('|', '¦').replace('[', '［').replace(']', '］');
+        return wiki(task.id(), task.title());
+    }
+
+    static String wiki(UUID id, String title) {
+        String path = Paths.task(id);
+        String alias = title.replace('|', '¦').replace('[', '［').replace(']', '］');
         return "[[" + path.substring(0, path.length() - 3) + "|" + alias + "]]";
     }
 

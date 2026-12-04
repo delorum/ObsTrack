@@ -30,9 +30,9 @@ public final class Journal {
         this.buffer = buffer;
     }
 
-    public void recover() throws IOException {
+    public boolean recover() throws IOException {
         String value = buffer.read();
-        if (value == null) return;
+        if (value == null) return false;
         Pending pending = decode(value);
         int progress = buffer.progress();
         if (progress < 0 || progress > 2 * pending.changes.size())
@@ -48,6 +48,7 @@ public final class Journal {
             requireBefore(change, actual);
         }
         apply(pending, next, writing);
+        return true;
     }
 
     void commit(List<Change> changes, List<String> directories) throws IOException {

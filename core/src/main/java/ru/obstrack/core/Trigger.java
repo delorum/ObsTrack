@@ -3,7 +3,6 @@ package ru.obstrack.core;
 import java.nio.charset.StandardCharsets;
 import java.time.LocalDate;
 import java.time.temporal.ChronoUnit;
-import java.util.List;
 import java.util.UUID;
 
 public record Trigger(UUID id, String title, String location, Mode mode, Unit unit, int interval,
@@ -32,8 +31,8 @@ public record Trigger(UUID id, String title, String location, Mode mode, Unit un
             throw new IllegalArgumentException("Интервал должен быть положительным, срок — от нуля");
     }
 
-    LocalDate nextSlot(LocalDate today, List<Task> history) {
-        if (today.isBefore(start) || history.stream().anyMatch(t -> t.status() == Task.Status.OPEN)) return null;
+    LocalDate nextSlot(LocalDate today, boolean hasOpen, LocalDate lastDone) {
+        if (today.isBefore(start) || hasOpen) return null;
         if (mode == Mode.CALENDAR) {
             long periods = unit.chrono.between(start.withDayOfMonth(unit == Unit.DAYS ? start.getDayOfMonth() : 1),
                     today.withDayOfMonth(unit == Unit.DAYS ? today.getDayOfMonth() : 1)) / interval;
@@ -42,8 +41,6 @@ public record Trigger(UUID id, String title, String location, Mode mode, Unit un
             if (deadlineDays != null && today.isAfter(slot.plusDays(deadlineDays))) return null;
             return slot;
         }
-        LocalDate lastDone = history.stream().filter(t -> t.status() == Task.Status.DONE)
-                .map(Task::closedOn).max(LocalDate::compareTo).orElse(null);
         LocalDate slot = lastDone == null ? start : lastDone.plus(interval, unit.chrono);
         return slot.isAfter(today) ? null : slot;
     }

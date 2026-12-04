@@ -35,7 +35,8 @@ public final class Board {
         locations = List.copyOf(data.locations);
         triggers = data.triggers.values().stream().sorted(Comparator.comparing(Trigger::title)).collect(toList());
         titles = new HashMap<>();
-        for (Task task : tasks.values()) titles.put(task.id(), normalize(task.title()));
+        for (UUID id : backlog) titles.put(id, normalize(tasks.get(id).title()));
+        data.closedIndex.forEach((id, entry) -> titles.put(id, normalize(entry.title())));
         upcoming = new HashMap<>();
         data.plans.forEach((date, ids) -> {
             if (!date.isBefore(today))

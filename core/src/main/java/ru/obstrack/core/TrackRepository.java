@@ -5,6 +5,7 @@ import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -25,17 +26,26 @@ public final class TrackRepository {
     }
 
     public void open(OffsetDateTime now) throws IOException {
+        open(now, null);
+    }
+
+    /** Previous snapshot must belong to the same storage tree and be used on the same worker. */
+    public void open(OffsetDateTime now, TrackRepository previous) throws IOException {
+        VaultData cached = previous == null ? null : previous.data;
         data = null;
-        journal.recover();
+        if (journal.recover()) cached = null;
         var children = storage.children(Paths.ROOT);
         if (children == null || children.isEmpty()) initialize(now.toLocalDate());
-        data = VaultData.load(storage);
+        var loaded = VaultData.load(storage, cached);
+        loaded.reconcileClosedIndex(journal);
+        data = loaded;
     }
 
     private void initialize(LocalDate date) throws IOException {
         var changes = new ArrayList<Journal.Change>();
         changes.add(new Journal.Change(Paths.SCHEMA, null, FORMAT));
         changes.add(new Journal.Change(Paths.BACKLOG, null, "# " + BACKLOG_HEADING + "\n\n"));
+        changes.add(new Journal.Change(Paths.CLOSED, null, ClosedIndex.write(Map.of())));
         changes.add(new Journal.Change(Paths.LOCATIONS, null, Markdown.locations(DEFAULT_LOCATIONS)));
         for (Trigger trigger : DefaultTriggers.forDate(date))
             changes.add(new Journal.Change(Paths.trigger(trigger.id()), null, Markdown.trigger(trigger)));
@@ -114,19 +124,24 @@ public final class TrackRepository {
         var today = now.toLocalDate();
         var edit = new VaultEdit(data, journal);
         int cancelled = 0;
-        Map<UUID, List<Task>> history = new HashMap<>();
-        for (Task current : data.tasks.values()) {
-            Task task = current;
-            if (task.status() == Task.Status.OPEN && task.deadlinePassed(today)) {
-                task = task.changeStatus(Task.Status.CANCELLED, today, now);
-                edit.put(task);
+        var lastDone = new HashMap<UUID, LocalDate>();
+        for (var entry : data.closedIndex.values()) {
+            if (entry.trigger() != null && entry.status() == Task.Status.DONE)
+                lastDone.merge(entry.trigger(), entry.date(), (left, right) -> left.isAfter(right) ? left : right);
+        }
+        var openTriggers = new HashSet<UUID>();
+        for (UUID id : data.backlog) {
+            Task task = data.tasks.get(id);
+            if (task.deadlinePassed(today)) {
+                edit.put(task.changeStatus(Task.Status.CANCELLED, today, now));
                 cancelled++;
+            } else if (task.trigger() != null) {
+                openTriggers.add(task.trigger());
             }
-            if (task.trigger() != null) history.computeIfAbsent(task.trigger(), key -> new ArrayList<>()).add(task);
         }
         int added = 0;
         for (Trigger trigger : data.triggers.values()) {
-            LocalDate slot = trigger.nextSlot(today, history.getOrDefault(trigger.id(), List.of()));
+            LocalDate slot = trigger.nextSlot(today, openTriggers.contains(trigger.id()), lastDone.get(trigger.id()));
             if (slot == null) continue;
             UUID id = trigger.occurrence(slot);
             if (data.tasks.containsKey(id)) continue;

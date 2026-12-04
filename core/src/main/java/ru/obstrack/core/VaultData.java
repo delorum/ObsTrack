@@ -26,18 +26,21 @@ final class VaultData {
     final Map<LocalDate, List<UUID>> plans = new TreeMap<>();
     final Map<LocalDate, List<UUID>> results = new TreeMap<>();
     final Map<String, String> raw = new HashMap<>();
+    final Map<String, String> taskRevisions = new HashMap<>();
+    Map<UUID, ClosedIndex.Entry> closedIndex;
     List<UUID> backlog;
     List<String> locations;
 
     private VaultData() {}
 
-    static VaultData load(Storage store) throws IOException {
+    static VaultData load(Storage store, VaultData previous) throws IOException {
         var data = new VaultData();
         var children = store.children(Paths.ROOT);
         if (children == null) throw invalid(Paths.ROOT, "папка отсутствует");
-        var expected = Map.of("Задачи", Storage.Kind.DIRECTORY, "Триггеры", Storage.Kind.DIRECTORY,
+        var expected = new HashMap<>(Map.of("Задачи", Storage.Kind.DIRECTORY, "Триггеры", Storage.Kind.DIRECTORY,
                 "Хроника", Storage.Kind.DIRECTORY, "Бэклог.md", Storage.Kind.FILE,
-                "Местоположения.md", Storage.Kind.FILE, "Формат.md", Storage.Kind.FILE);
+                "Местоположения.md", Storage.Kind.FILE, "Формат.md", Storage.Kind.FILE));
+        if (children.containsKey("Завершенные.md")) expected.put("Завершенные.md", Storage.Kind.FILE);
         if (!expected.equals(children)) {
             var extras = new LinkedHashSet<>(children.keySet());
             extras.removeAll(expected.keySet());
@@ -50,12 +53,28 @@ final class VaultData {
             throw invalid(Paths.SCHEMA, "неизвестная версия формата");
         data.locations = data.file(store, Paths.LOCATIONS, Markdown::locations);
         validateLocations(data.locations);
-        data.loadTasks(store);
+        if (children.containsKey("Завершенные.md"))
+            data.closedIndex = data.file(store, Paths.CLOSED, ClosedIndex::read);
+        data.loadTasks(store, previous);
         data.loadTriggers(store);
         data.backlog = data.file(store, Paths.BACKLOG, s -> Markdown.index(s, BACKLOG_HEADING));
         data.loadDays(store, Paths.DAYS, 0);
         data.validate();
         return data;
+    }
+
+    void reconcileClosedIndex(Journal journal) throws IOException {
+        var current = new LinkedHashMap<UUID, ClosedIndex.Entry>();
+        for (Task task : tasks.values()) {
+            var entry = ClosedIndex.Entry.from(task);
+            if (entry != null) current.put(task.id(), entry);
+        }
+        if (!current.equals(closedIndex)) {
+            String content = ClosedIndex.write(current);
+            journal.commit(List.of(new Journal.Change(Paths.CLOSED, raw.get(Paths.CLOSED), content)));
+            raw.put(Paths.CLOSED, content);
+        }
+        closedIndex = Map.copyOf(current);
     }
 
     static void validateLocations(List<String> values) throws IOException {
@@ -65,7 +84,7 @@ final class VaultData {
             throw invalid(Paths.LOCATIONS, "проверьте значения и сохраните «Любое»");
     }
 
-    private void loadTasks(Storage store) throws IOException {
+    private void loadTasks(Storage store, VaultData previous) throws IOException {
         for (var bucket : children(store, Paths.TASKS).entrySet()) {
             String base = Paths.TASKS + "/" + bucket.getKey();
             if (bucket.getValue() != Storage.Kind.DIRECTORY || !TASK_BUCKET.matcher(bucket.getKey()).matches())
@@ -73,7 +92,18 @@ final class VaultData {
             for (var child : children(store, base).entrySet()) {
                 String path = base + "/" + child.getKey();
                 UUID id = noteId(path, child);
-                Task task = file(store, path, text -> Markdown.task(id, text));
+                String revision = store.revision(path);
+                Task cached = previous == null ? null : previous.tasks.get(id);
+                Task task;
+                if (cached != null && cached.status() != Task.Status.OPEN && revision != null
+                        && revision.equals(previous.taskRevisions.get(path))
+                        && closedIndex != null && ClosedIndex.Entry.from(cached).equals(closedIndex.get(id))) {
+                    task = cached;
+                    raw.put(path, previous.raw.get(path));
+                } else {
+                    task = file(store, path, text -> Markdown.task(id, text));
+                }
+                if (revision != null) taskRevisions.put(path, revision);
                 if (!path.equals(Paths.task(task))) throw invalid(path, "неверный путь задачи");
                 tasks.put(task.id(), task);
             }
