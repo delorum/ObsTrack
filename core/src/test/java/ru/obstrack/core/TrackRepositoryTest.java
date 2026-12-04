@@ -129,6 +129,24 @@ public final class TrackRepositoryTest {
         assertEquals("Содержимое", vault.read("Tracker/чужая заметка.md"));
     }
 
+    @Test public void ignoresSyncthingConflictCopiesWithoutReadingOrDeletingThem() throws Exception {
+        Task original = create("Задача");
+        String base = Paths.task(original).replaceFirst("\\.md$", "");
+        String conflict = base + ".sync-conflict-20261204-201212-ABCDEFG.md";
+        String repeated = base + ".sync-conflict-20261204-201212-ABCDEFG.sync-conflict-20261205-083000.md";
+        for (String file : List.of(conflict, repeated)) vault.write(file, "Неполная конфликтная копия");
+        vault.readFiles.clear();
+        reopen();
+        assertEquals(original, board().task(original.id()));
+        assertFalse(vault.readFiles.contains(conflict));
+        assertFalse(vault.readFiles.contains(repeated));
+        assertEquals("Неполная конфликтная копия", vault.read(conflict));
+
+        String unrelated = base + ".sync-conflict-mine.md";
+        vault.write(unrelated, "Посторонний файл");
+        assertThrows(IOException.class, this::reopen);
+    }
+
     @Test public void changingNotesKeepsMarkdownBodyAndReciprocalLinks() throws Exception {
         Task parent = create("Корпус");
         Task child = create("Подзадача | [вики]");

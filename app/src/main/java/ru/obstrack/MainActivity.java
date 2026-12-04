@@ -155,9 +155,9 @@ public final class MainActivity extends AppCompatActivity implements BoardScreen
         });
     }
 
-    @Override public void edit(Task task, LocalDate planned) {
+    @Override public void edit(Task task) {
         if (busy || board == null) return;
-        var editor = new TaskEditor(this, board, task, planned, this::showBoard,
+        var editor = new TaskEditor(this, board, task, this::showBoard,
                 (original, updated, date) -> mutate(repo -> repo.save(original, updated, date, OffsetDateTime.now()), this::showBoard));
         show(Page.TASK, editor.view());
     }
