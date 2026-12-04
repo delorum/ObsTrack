@@ -1,5 +1,7 @@
 package ru.obstrack.ui;
 
+import android.graphics.Canvas;
+
 import androidx.recyclerview.widget.ItemTouchHelper;
 import androidx.recyclerview.widget.RecyclerView;
 
@@ -33,6 +35,16 @@ final class BoardGestures extends ItemTouchHelper.SimpleCallback {
     @Override public boolean isLongPressDragEnabled() { return false; }
 
     @Override public float getSwipeThreshold(RecyclerView.ViewHolder holder) { return .2f; }
+
+    @Override public void onChildDraw(Canvas canvas, RecyclerView recycler, RecyclerView.ViewHolder holder,
+                                      float dx, float dy, int state, boolean active) {
+        if (state == ItemTouchHelper.ACTION_STATE_SWIPE) {
+            // Keep the visual nudge separate from ItemTouchHelper's gesture and exit distance.
+            int limit = Ui.dp(recycler.getContext(), 12);
+            dx = Math.max(-limit, Math.min(dx, limit));
+        }
+        super.onChildDraw(canvas, recycler, holder, dx, dy, state, active);
+    }
 
     @Override public int getMovementFlags(RecyclerView recycler, RecyclerView.ViewHolder holder) {
         Task task = rows.taskAt(holder.getAdapterPosition());
@@ -77,6 +89,7 @@ final class BoardGestures extends ItemTouchHelper.SimpleCallback {
     @Override public void onSwiped(RecyclerView.ViewHolder holder, int direction) {
         int position = holder.getAdapterPosition();
         Task task = rows.taskAt(position);
+        getDefaultUIUtil().clearView(holder.itemView);
         if (position != RecyclerView.NO_POSITION) rows.notifyItemChanged(position);
         if (task != null && actions.enabled()) actions.swiped(task);
     }

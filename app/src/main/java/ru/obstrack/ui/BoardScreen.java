@@ -369,7 +369,7 @@ public final class BoardScreen implements BoardRows.Actions {
     private void swipe(Task task) {
         if (busy) return;
         if (backlog) {
-            Dialogs.menu(context, new String[]{"Запланировать на сегодня", "Запланировать на другую дату", "В начало"},
+            Dialogs.menu(context, new String[]{"Запланировать на сегодня", "Запланировать на другую дату", "Вернуть в начало"},
                     index -> {
                         if (index == 0) actions.schedule(task, LocalDate.now(), true);
                         if (index == 1) CalendarDialog.show(context, null, false, board, LocalDate.now(),
@@ -377,7 +377,7 @@ public final class BoardScreen implements BoardRows.Actions {
                         if (index == 2) actions.move(task, null, null);
                     });
         } else {
-            Dialogs.menu(context, new String[]{"Сделано", "Отменено", "В начало", "Вернуть в бэклог"}, index -> {
+            Dialogs.menu(context, new String[]{"Сделано", "Отменено", "Вернуть в начало", "Вернуть в бэклог"}, index -> {
                 if (index == 0) actions.status(task, Task.Status.DONE);
                 if (index == 1) actions.status(task, Task.Status.CANCELLED);
                 if (index == 2) actions.move(task, null, day);
