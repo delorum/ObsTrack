@@ -6,7 +6,7 @@ import java.time.temporal.ChronoUnit;
 import java.util.UUID;
 
 public record Trigger(UUID id, String title, String location, Mode mode, Unit unit, int interval,
-                      LocalDate start, Integer deadlineDays) {
+                      LocalDate start, Integer deadlineDays, String details, String motivation) {
     public enum Mode {
         CALENDAR("По календарю"), AFTER_DONE("После выполнения");
         private final String label;
@@ -22,6 +22,11 @@ public record Trigger(UUID id, String title, String location, Mode mode, Unit un
         final ChronoUnit chrono;
         Unit(String label, ChronoUnit chrono) { this.label = label; this.chrono = chrono; }
         @Override public String toString() { return label; }
+    }
+
+    public Trigger(UUID id, String title, String location, Mode mode, Unit unit, int interval,
+                   LocalDate start, Integer deadlineDays) {
+        this(id, title, location, mode, unit, interval, start, deadlineDays, "", "");
     }
 
     public Trigger {

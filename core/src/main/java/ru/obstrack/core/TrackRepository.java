@@ -145,7 +145,8 @@ public final class TrackRepository {
             if (data.tasks.containsKey(id)) continue;
             LocalDate dueStart = trigger.mode() == Trigger.Mode.AFTER_DONE ? today : slot;
             LocalDate due = trigger.deadlineDays() == null ? null : dueStart.plusDays(trigger.deadlineDays());
-            edit.put(Task.create(id, trigger.title(), trigger.location(), now, due, trigger.id()));
+            edit.put(Task.create(id, trigger.title(), trigger.location(), now, due, trigger.id(),
+                    trigger.details(), trigger.motivation()));
             added++;
         }
         edit.commit();

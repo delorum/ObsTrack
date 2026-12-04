@@ -70,7 +70,12 @@ public record Task(UUID id, String title, String details, String motivation, Sta
 
     public static Task create(UUID id, String title, String location, OffsetDateTime now,
                               LocalDate due, UUID trigger) {
-        return new Task(id, title, "", "", Status.OPEN, now, now, null, due, null,
+        return create(id, title, location, now, due, trigger, "", "");
+    }
+
+    static Task create(UUID id, String title, String location, OffsetDateTime now, LocalDate due,
+                       UUID trigger, String details, String motivation) {
+        return new Task(id, title, details, motivation, Status.OPEN, now, now, null, due, null,
                 location, trigger, List.of(), Map.of());
     }
 

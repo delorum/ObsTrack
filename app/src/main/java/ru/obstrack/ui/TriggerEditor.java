@@ -20,6 +20,8 @@ public final class TriggerEditor {
     private final Ui.Field title;
     private final Ui.Field interval;
     private final Ui.Field deadline;
+    private final Ui.Field details;
+    private final Ui.Field motivation;
     private final UUID id;
     private Trigger.Mode mode;
     private Trigger.Unit unit;
@@ -70,9 +72,11 @@ public final class TriggerEditor {
         Form.add(form.body, periods);
 
         Form.add(form.body, Form.date(context, "Первое появление", start, false, value -> start = value));
-        deadline = form.field("Срок в днях с появления", trigger == null || trigger.deadlineDays() == null
+        deadline = form.field("Срок выполнения в днях", trigger == null || trigger.deadlineDays() == null
                 ? "" : trigger.deadlineDays().toString(), false);
         deadline.input().setInputType(InputType.TYPE_CLASS_NUMBER);
+        details = form.field("Детали реализации", trigger == null ? "" : trigger.details(), true);
+        motivation = form.field("Зачем делать", trigger == null ? "" : trigger.motivation(), true);
     }
 
     public View view() { return form.root; }
@@ -81,7 +85,8 @@ public final class TriggerEditor {
         try {
             int amount = Integer.parseInt(interval.text().strip());
             Integer due = deadline.text().isBlank() ? null : Integer.valueOf(deadline.text().strip());
-            var trigger = new Trigger(id, title.text(), location, mode, unit, amount, start, due);
+            var trigger = new Trigger(id, title.text(), location, mode, unit, amount, start, due,
+                    details.text(), motivation.text());
             Dialogs.dismissKeyboard(title.input());
             callback.accept(trigger);
         } catch (NumberFormatException e) {

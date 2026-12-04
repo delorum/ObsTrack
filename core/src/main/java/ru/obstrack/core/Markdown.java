@@ -107,15 +107,28 @@ final class Markdown {
         meta.put("interval", trigger.interval());
         put(meta, "start", trigger.start());
         if (trigger.deadlineDays() != null) meta.put("deadline_days", trigger.deadlineDays());
-        return document(meta, "");
+        var body = new StringBuilder();
+        if (!trigger.details().isEmpty() || !trigger.motivation().isEmpty()) {
+            section(body, DETAILS, "Подробности", trigger.details());
+            section(body, MOTIVATION, "Зачем", trigger.motivation());
+        }
+        return document(meta, body.toString());
     }
 
     static Trigger trigger(UUID id, String input) {
         Document doc = read(input);
+        String details = "";
+        String motivation = "";
+        if (doc.body.startsWith(DETAILS + "\n")) {
+            int boundary = doc.body.indexOf("\n" + MOTIVATION + "\n");
+            if (boundary < 0) throw new IllegalArgumentException("Ожидается раздел «Зачем»");
+            details = content(doc.body.substring(DETAILS.length() + 1, boundary + 1));
+            motivation = content(doc.body.substring(boundary + MOTIVATION.length() + 2));
+        }
         return new Trigger(id, doc.required("title"), doc.required("location"),
                 Trigger.Mode.valueOf(doc.required("mode")), Trigger.Unit.valueOf(doc.required("unit")),
                 Integer.parseInt(doc.required("interval")), LocalDate.parse(doc.required("start")),
-                doc.optional("deadline_days", Integer::parseInt));
+                doc.optional("deadline_days", Integer::parseInt), details, motivation);
     }
 
     static String index(String heading, List<UUID> ids, Function<UUID, Task> lookup) {

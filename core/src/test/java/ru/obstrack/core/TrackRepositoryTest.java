@@ -91,6 +91,34 @@ public final class TrackRepositoryTest {
         assertEquals(1, byTrigger(trigger.id()).size());
     }
 
+    @Test public void triggerCopiesOptionalMarkdownIntoNewOccurrencesOnly() throws Exception {
+        var id = UUID.randomUUID();
+        var trigger = new Trigger(id, "Проверка шаблона", "Дача", Trigger.Mode.CALENDAR, Trigger.Unit.DAYS,
+                1, TODAY, null, "- Первая строка\n- Вторая строка", "Причина\n\nЕщё причина\n");
+        repo.saveTrigger(trigger);
+        reopen();
+        assertEquals(trigger, board().triggers.get(0));
+        repo.locations(List.of(Task.ANYWHERE));
+        assertEquals(trigger.details(), board().triggers.get(0).details());
+        assertEquals(trigger.motivation(), board().triggers.get(0).motivation());
+
+        repo.refresh(NOW);
+        Task first = byTrigger(id).get(0);
+        assertEquals(trigger.details(), first.details());
+        assertEquals(trigger.motivation(), first.motivation());
+
+        repo.saveTrigger(new Trigger(id, trigger.title(), Task.ANYWHERE, trigger.mode(), trigger.unit(),
+                trigger.interval(), trigger.start(), null, "Другие детали", ""));
+        repo.status(first.id(), Task.Status.DONE, TODAY, NOW);
+        reopen();
+        assertEquals(trigger.details(), board().task(first.id()).details());
+        assertEquals(trigger.motivation(), board().task(first.id()).motivation());
+        repo.refresh(NOW.plusDays(1));
+        Task second = byTrigger(id).get(0);
+        assertEquals("Другие детали", second.details());
+        assertEquals("", second.motivation());
+    }
+
     @Test public void initialVaultStartsWithoutTriggersAndRejectsForeignFiles() throws Exception {
         assertTrue(board().triggers.isEmpty());
         assertTrue(vault.children(Paths.TRIGGERS).isEmpty());
