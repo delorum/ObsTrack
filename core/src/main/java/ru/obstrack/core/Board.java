@@ -50,6 +50,12 @@ public final class Board {
     public Task task(UUID id) { return tasks.get(id); }
     public List<LocalDate> upcoming(UUID id) { return upcoming.getOrDefault(id, List.of()); }
 
+    public LocalDate preferredPlan(UUID id, LocalDate openedDay, LocalDate currentDate) {
+        var dates = upcoming(id);
+        if (openedDay != null && !openedDay.isBefore(currentDate) && dates.contains(openedDay)) return openedDay;
+        return dates.stream().filter(date -> !date.isBefore(currentDate)).findFirst().orElse(null);
+    }
+
     public List<Task> planned(LocalDate date) {
         return plans.getOrDefault(date, List.of()).stream().map(tasks::get)
                 .filter(task -> task.status() == Task.Status.OPEN).collect(toList());

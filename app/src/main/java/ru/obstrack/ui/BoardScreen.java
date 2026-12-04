@@ -34,7 +34,7 @@ import ru.obstrack.core.Task;
 
 public final class BoardScreen implements BoardRows.Actions {
     public interface Actions {
-        void edit(Task task);
+        void edit(Task task, LocalDate openedDay);
         void status(Task task, Task.Status status);
         void schedule(Task task, LocalDate date, boolean add);
         void move(Task task, Task target, LocalDate date);
@@ -90,7 +90,7 @@ public final class BoardScreen implements BoardRows.Actions {
         });
         Ui.icon(toolbar, toggle);
         Ui.icon(toolbar, Ui.icon(context, R.drawable.ic_add, "Новая задача",
-                () -> actions.edit(null)));
+                () -> actions.edit(null, null)));
         Ui.icon(toolbar, Ui.icon(context, R.drawable.ic_refresh, "Обновить", actions::refresh));
         Ui.icon(toolbar, Ui.icon(context, R.drawable.ic_settings, "Настройки", actions::settings));
         root.addView(toolbar);
@@ -337,7 +337,7 @@ public final class BoardScreen implements BoardRows.Actions {
         rows.expand(task.id(), expanded.contains(task.id()));
     }
 
-    @Override public void edit(Task task) { if (!busy) actions.edit(task); }
+    @Override public void edit(Task task) { if (!busy) actions.edit(task, backlog ? null : day); }
 
     @Override public boolean startDrag(RecyclerView.ViewHolder holder) {
         Task task = rows.taskAt(holder.getAdapterPosition());

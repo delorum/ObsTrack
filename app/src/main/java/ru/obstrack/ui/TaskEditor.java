@@ -23,12 +23,13 @@ import ru.obstrack.core.Board;
 import ru.obstrack.core.Task;
 
 public final class TaskEditor {
-    public interface Save { void save(Task original, Task updated, LocalDate planned); }
+    public interface Save { void save(Task original, Task updated, LocalDate previousPlan, LocalDate planned); }
 
     private final Context context;
     private final Board board;
     private final Task original;
     private final UUID id;
+    private final LocalDate previousPlan;
     private final Form form;
     private final Ui.Field title;
     private final Ui.Field details;
@@ -46,10 +47,12 @@ public final class TaskEditor {
     private LocalDate closedOn;
     private LocalDate planned;
 
-    public TaskEditor(Context context, Board board, Task task, Runnable back, Save save) {
+    public TaskEditor(Context context, Board board, Task task, LocalDate initialPlan, Runnable back, Save save) {
         this.context = context;
         this.board = board;
         original = task;
+        planned = initialPlan;
+        previousPlan = initialPlan;
         id = task == null ? UUID.randomUUID() : task.id();
         comments = new ArrayList<>(task == null ? List.of() : task.comments());
         if (task != null) task.links().forEach((type, ids) -> links.put(type, new ArrayList<>(ids)));
@@ -155,7 +158,7 @@ public final class TaskEditor {
             Task updated = base.edit(title.text(), details.text(), motivation.text(), due, after, location, comments, links)
                     .changeStatus(status, closedOn, now);
             Dialogs.dismissKeyboard(title.input());
-            callback.save(original, updated, status == Task.Status.OPEN ? planned : null);
+            callback.save(original, updated, previousPlan, planned);
         } catch (IllegalArgumentException ex) {
             new AlertDialog.Builder(context).setMessage(ex.getMessage()).setPositiveButton("ОК", null).show();
         }

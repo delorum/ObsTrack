@@ -234,6 +234,29 @@ public final class TrackRepositoryTest {
         assertTrue(board().closed(TODAY).isEmpty());
     }
 
+    @Test public void editorUsesTheOpenedPlanAndMovesOrClearsOnlyThatDate() throws Exception {
+        Task task = create("Запланированная");
+        LocalDate tomorrow = TODAY.plusDays(1);
+        LocalDate later = TODAY.plusDays(2);
+        repo.schedule(task.id(), TODAY, true, TODAY);
+        repo.schedule(task.id(), tomorrow, true, TODAY);
+        assertEquals(tomorrow, board().preferredPlan(task.id(), tomorrow, TODAY));
+        assertEquals(TODAY, board().preferredPlan(task.id(), null, TODAY));
+        assertEquals(tomorrow, board().preferredPlan(task.id(), TODAY, tomorrow));
+        vault.written.clear();
+        repo.save(task, task, tomorrow, tomorrow, NOW);
+        assertTrue(vault.written.isEmpty());
+
+        repo.save(task, task, tomorrow, later, NOW);
+        reopen();
+        assertEquals(List.of(TODAY, later), board().upcoming(task.id()));
+        assertTrue(board().planned(tomorrow).isEmpty());
+
+        repo.save(task, task, later, null, NOW);
+        reopen();
+        assertEquals(List.of(TODAY), board().upcoming(task.id()));
+    }
+
     @Test public void schedulingCannotPassDeadlineButAllowsDeadlineDay() throws Exception {
         LocalDate due = TODAY.plusDays(2);
         Task task = create("Задача со сроком", Task.ANYWHERE, due, null);

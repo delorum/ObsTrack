@@ -56,6 +56,11 @@ public final class TrackRepository {
     }
 
     public void save(Task original, Task updated, LocalDate planned, OffsetDateTime now) throws IOException {
+        save(original, updated, null, planned, now);
+    }
+
+    public void save(Task original, Task updated, LocalDate previousPlan, LocalDate planned,
+                     OffsetDateTime now) throws IOException {
         if (!Objects.equals(data.tasks.get(updated.id()), original))
             throw new IOException("Задача уже изменилась. Откройте её заново.");
         if (original == null && updated.status() != Task.Status.OPEN)
@@ -69,10 +74,19 @@ public final class TrackRepository {
                 throw new IOException("Срок задачи уже истёк.");
         }
         if (!data.locations.contains(updated.location())) throw new IOException("Местоположение больше не существует");
-        if (planned != null && updated.status() == Task.Status.OPEN) requirePlanningDate(planned, today, updated.due());
+        boolean changePlan = updated.status() == Task.Status.OPEN && !Objects.equals(previousPlan, planned);
+        if (changePlan) {
+            if (previousPlan != null && (previousPlan.isBefore(today)
+                    || !data.plans.getOrDefault(previousPlan, List.of()).contains(updated.id())))
+                throw new IOException("План задачи изменился. Откройте её заново.");
+            if (planned != null) requirePlanningDate(planned, today, updated.due());
+        }
         var edit = new VaultEdit(data, journal);
         edit.put(updated);
-        if (planned != null && updated.status() == Task.Status.OPEN) edit.schedule(updated.id(), planned, true);
+        if (changePlan) {
+            if (previousPlan != null) edit.schedule(updated.id(), previousPlan, false);
+            if (planned != null) edit.schedule(updated.id(), planned, true);
+        }
         edit.commit();
     }
 
