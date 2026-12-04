@@ -15,7 +15,8 @@ public record Trigger(UUID id, String title, String location, Mode mode, Unit un
     }
 
     public enum Unit {
-        DAYS("Дни", ChronoUnit.DAYS), MONTHS("Месяцы", ChronoUnit.MONTHS),
+        DAYS("Дни", ChronoUnit.DAYS), WEEKS("Недели", ChronoUnit.WEEKS),
+        MONTHS("Месяцы", ChronoUnit.MONTHS),
         YEARS("Годы", ChronoUnit.YEARS);
         private final String label;
         final ChronoUnit chrono;
@@ -34,8 +35,10 @@ public record Trigger(UUID id, String title, String location, Mode mode, Unit un
     LocalDate nextSlot(LocalDate today, boolean hasOpen, LocalDate lastDone) {
         if (today.isBefore(start) || hasOpen) return null;
         if (mode == Mode.CALENDAR) {
-            long periods = unit.chrono.between(start.withDayOfMonth(unit == Unit.DAYS ? start.getDayOfMonth() : 1),
-                    today.withDayOfMonth(unit == Unit.DAYS ? today.getDayOfMonth() : 1)) / interval;
+            boolean alignMonthStart = unit == Unit.MONTHS || unit == Unit.YEARS;
+            LocalDate from = alignMonthStart ? start.withDayOfMonth(1) : start;
+            LocalDate to = alignMonthStart ? today.withDayOfMonth(1) : today;
+            long periods = unit.chrono.between(from, to) / interval;
             LocalDate slot = start.plus(periods * interval, unit.chrono);
             if (slot.isAfter(today)) slot = start.plus((periods - 1) * interval, unit.chrono);
             if (deadlineDays != null && today.isAfter(slot.plusDays(deadlineDays))) return null;

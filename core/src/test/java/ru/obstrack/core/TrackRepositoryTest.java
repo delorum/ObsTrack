@@ -302,6 +302,26 @@ public final class TrackRepositoryTest {
         assertEquals(List.of(next.id()), ids(byTrigger(meter.id())));
     }
 
+    @Test public void calendarWeeksKeepTheirWeekdayAcrossMonthsAndSurviveReload() throws Exception {
+        LocalDate start = LocalDate.of(2026, 12, 25);
+        var trigger = new Trigger(UUID.randomUUID(), "Раз в две недели", Task.ANYWHERE, Trigger.Mode.CALENDAR,
+                Trigger.Unit.WEEKS, 2, start, null);
+        repo.saveTrigger(trigger);
+        reopen();
+        Trigger stored = board().triggers.get(0);
+        assertEquals(trigger, stored);
+        assertEquals(start, stored.nextSlot(LocalDate.of(2027, 1, 7), false, null));
+        assertEquals(LocalDate.of(2027, 1, 8), stored.nextSlot(LocalDate.of(2027, 1, 8), false, null));
+    }
+
+    @Test public void weeksAfterDoneCountFromCompletionDate() {
+        var trigger = new Trigger(UUID.randomUUID(), "Неделя после выполнения", Task.ANYWHERE,
+                Trigger.Mode.AFTER_DONE, Trigger.Unit.WEEKS, 1, TODAY, null);
+        LocalDate completed = TODAY.plusDays(2);
+        assertNull(trigger.nextSlot(completed.plusDays(6), false, completed));
+        assertEquals(completed.plusWeeks(1), trigger.nextSlot(completed.plusWeeks(1), false, completed));
+    }
+
     @Test public void afterDoneUsesActualCompletionAndCalendarClampsShortMonths() throws Exception {
         var setup = new Trigger(UUID.randomUUID(), "Интервал", "Любое", Trigger.Mode.AFTER_DONE,
                 Trigger.Unit.DAYS, 7, TODAY, null);
