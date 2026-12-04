@@ -68,7 +68,7 @@ final class Form {
     static TextView date(Context context, String label, LocalDate initial, boolean clearable, Consumer<LocalDate> change) {
         var selected = new LocalDate[]{initial};
         var value = Ui.action(context, dateLabel(label, initial), () -> {});
-        value.setOnClickListener(v -> Dialogs.date(context, selected[0] == null ? LocalDate.now() : selected[0], clearable, date -> {
+        value.setOnClickListener(v -> Dialogs.date(context, selected[0], clearable, date -> {
             selected[0] = date;
             value.setText(dateLabel(label, date));
             change.accept(date);

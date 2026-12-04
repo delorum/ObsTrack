@@ -1,6 +1,5 @@
 package ru.obstrack.ui;
 
-import android.app.DatePickerDialog;
 import android.content.Context;
 import android.text.Editable;
 import android.text.TextWatcher;
@@ -14,17 +13,12 @@ import java.util.function.Consumer;
 final class Dialogs {
     private Dialogs() {}
 
-    static void date(Context context, LocalDate seed, Consumer<LocalDate> result) {
-        date(context, seed, false, result);
+    static void date(Context context, LocalDate selected, Consumer<LocalDate> result) {
+        date(context, selected, false, result);
     }
 
-    static void date(Context context, LocalDate seed, boolean clearable, Consumer<LocalDate> result) {
-        var dialog = new DatePickerDialog(context,
-                (view, year, month, day) -> result.accept(LocalDate.of(year, month + 1, day)),
-                seed.getYear(), seed.getMonthValue() - 1, seed.getDayOfMonth());
-        if (clearable) dialog.setButton(android.content.DialogInterface.BUTTON_NEUTRAL, "Очистить",
-                (view, button) -> result.accept(null));
-        dialog.show();
+    static void date(Context context, LocalDate selected, boolean clearable, Consumer<LocalDate> result) {
+        CalendarDialog.show(context, selected, clearable, result);
     }
 
     static void menu(Context context, String[] choices, java.util.function.IntConsumer listener) {
