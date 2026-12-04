@@ -25,30 +25,28 @@ public final class TrackRepository {
         journal = new Journal(storage, buffer);
     }
 
-    public void open(OffsetDateTime now) throws IOException {
-        open(now, null);
+    public void open() throws IOException {
+        open(null);
     }
 
     /** Previous snapshot must belong to the same storage tree and be used on the same worker. */
-    public void open(OffsetDateTime now, TrackRepository previous) throws IOException {
+    public void open(TrackRepository previous) throws IOException {
         VaultData cached = previous == null ? null : previous.data;
         data = null;
         if (journal.recover()) cached = null;
         var children = storage.children(Paths.ROOT);
-        if (children == null || children.isEmpty()) initialize(now.toLocalDate());
+        if (children == null || children.isEmpty()) initialize();
         var loaded = VaultData.load(storage, cached);
         loaded.reconcileClosedIndex(journal);
         data = loaded;
     }
 
-    private void initialize(LocalDate date) throws IOException {
+    private void initialize() throws IOException {
         var changes = new ArrayList<Journal.Change>();
         changes.add(new Journal.Change(Paths.SCHEMA, null, FORMAT));
         changes.add(new Journal.Change(Paths.BACKLOG, null, "# " + BACKLOG_HEADING + "\n\n"));
         changes.add(new Journal.Change(Paths.CLOSED, null, ClosedIndex.write(Map.of())));
         changes.add(new Journal.Change(Paths.LOCATIONS, null, Markdown.locations(DEFAULT_LOCATIONS)));
-        for (Trigger trigger : DefaultTriggers.forDate(date))
-            changes.add(new Journal.Change(Paths.trigger(trigger.id()), null, Markdown.trigger(trigger)));
         journal.commit(changes, List.of(Paths.TASKS, Paths.DAYS, Paths.TRIGGERS));
     }
 

@@ -60,7 +60,7 @@ public final class TrackRepositoryTest {
         reopen();
         vault.readFiles.clear();
         var next = new TrackRepository(vault, vault);
-        next.open(NOW, repo);
+        next.open(repo);
         assertTrue(vault.readFiles.contains(Paths.CLOSED));
         assertTrue(vault.readFiles.contains(Paths.task(active)));
         assertFalse(vault.readFiles.contains(Paths.task(archived)));
@@ -69,7 +69,7 @@ public final class TrackRepositoryTest {
         vault.write(path, vault.read(path).replace("## Подробности\n\n", "## Подробности\n\nВнешнее изменение\n"));
         vault.readFiles.clear();
         var afterExternalChange = new TrackRepository(vault, vault);
-        afterExternalChange.open(NOW, next);
+        afterExternalChange.open(next);
         assertTrue(vault.readFiles.contains(path));
         assertTrue(afterExternalChange.board(TODAY).task(archived.id()).details().contains("Внешнее изменение"));
     }
@@ -91,8 +91,11 @@ public final class TrackRepositoryTest {
         assertEquals(1, byTrigger(trigger.id()).size());
     }
 
-    @Test public void initialVaultContainsEditableTriggersButRejectsForeignFiles() throws Exception {
-        assertEquals(24, board().triggers.size());
+    @Test public void initialVaultStartsWithoutTriggersAndRejectsForeignFiles() throws Exception {
+        assertTrue(board().triggers.isEmpty());
+        assertTrue(vault.children(Paths.TRIGGERS).isEmpty());
+        assertEquals(new TrackRepository.Refresh(0, 0), repo.refresh(NOW));
+        assertTrue(board().searchBacklog("", Set.of(), false).isEmpty());
         vault.write("Tracker/чужая заметка.md", "Содержимое");
         assertThrows(IOException.class, this::reopen);
         assertEquals("Содержимое", vault.read("Tracker/чужая заметка.md"));
@@ -276,7 +279,11 @@ public final class TrackRepositoryTest {
     }
 
     @Test public void expiresAfterDeadlineAndProducesOnlyOneOpenTaskPerTrigger() throws Exception {
-        var meter = board().triggers.stream().filter(t -> t.title().contains("счетчиков в квартире")).findFirst().orElseThrow();
+        var meter = new Trigger(UUID.randomUUID(), "Календарная задача", Task.ANYWHERE, Trigger.Mode.CALENDAR,
+                Trigger.Unit.MONTHS, 1, TODAY.withDayOfMonth(15), 4);
+        repo.saveTrigger(meter);
+        reopen();
+        assertEquals(List.of(meter), board().triggers);
         assertEquals(0, byTrigger(meter.id()).size());
         var dec15 = NOW.withDayOfMonth(15);
         repo.refresh(dec15);
@@ -285,7 +292,7 @@ public final class TrackRepositoryTest {
         repo.refresh(dec15.plusDays(4));
         assertEquals(first.id(), byTrigger(meter.id()).get(0).id());
         var changes = repo.refresh(dec15.plusDays(5));
-        assertEquals(2, changes.cancelled());
+        assertEquals(1, changes.cancelled());
         assertEquals(Task.Status.CANCELLED, board().task(first.id()).status());
         repo.refresh(dec15.plusMonths(1));
         Task next = byTrigger(meter.id()).get(0);
@@ -339,6 +346,9 @@ public final class TrackRepositoryTest {
 
     @Test public void reorderWritesOnlyIndexAndRemovedLocationFallsBackToAnywhere() throws Exception {
         Task first = create("Первый", "Дача", null, null);
+        var trigger = new Trigger(UUID.randomUUID(), "Тест местоположения", "Дача", Trigger.Mode.CALENDAR,
+                Trigger.Unit.DAYS, 1, TODAY, null);
+        repo.saveTrigger(trigger);
         create("Второй");
         vault.written.clear();
         repo.move(first.id(), null, null);
@@ -346,12 +356,12 @@ public final class TrackRepositoryTest {
         repo.locations(List.of("Любое", "Работа"));
         reopen();
         assertEquals("Любое", board().task(first.id()).location());
-        assertTrue(board().triggers.stream().noneMatch(trigger -> trigger.location().equals("Дача")));
+        assertEquals(Task.ANYWHERE, board().triggers.get(0).location());
     }
 
     private void reopen() throws Exception {
         repo = new TrackRepository(vault, vault);
-        repo.open(NOW);
+        repo.open();
     }
 
     private Board board() { return repo.board(TODAY); }

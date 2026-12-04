@@ -120,7 +120,7 @@ public final class MainActivity extends AppCompatActivity implements BoardScreen
             try {
                 var store = new SafStorage(getContentResolver(), selected);
                 var next = new TrackRepository(store, new RecoveryBuffer(getFilesDir(), selected.toString()));
-                next.open(now, previous);
+                next.open(previous);
                 var changes = next.refresh(now);
                 var snapshot = next.board(now.toLocalDate());
                 runOnUiThread(() -> {
