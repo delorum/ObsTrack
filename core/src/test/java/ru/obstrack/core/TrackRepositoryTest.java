@@ -149,6 +149,30 @@ public final class TrackRepositoryTest {
         assertEquals(List.of(morning.id()), ids(board().searchBacklog("", Set.of(), true)));
     }
 
+    @Test public void calendarTodayIncludesOpenPlansAndBothClosedCounts() throws Exception {
+        Task planned = create("В плане");
+        Task solved = create("Сегодня решена");
+        Task cancelled = create("Сегодня отменена");
+        repo.schedule(planned.id(), TODAY, true, TODAY);
+        repo.schedule(solved.id(), TODAY, true, TODAY);
+        repo.status(solved.id(), Task.Status.DONE, TODAY, NOW);
+        repo.status(cancelled.id(), Task.Status.CANCELLED, TODAY, NOW);
+        reopen();
+        assertEquals(new Board.DayCounts(1, 1, 1), board().dayCounts(TODAY));
+    }
+
+    @Test public void linkSearchFindsClosedExactMatchesAheadOfOpenPrefixes() throws Exception {
+        Task source = create("Источник");
+        Task target = create("Цель");
+        repo.status(target.id(), Task.Status.DONE, TODAY, NOW);
+        for (int i = 0; i < 31; i++) create("Цель " + i);
+        reopen();
+        assertEquals(target.id(), board().searchLinks("Цель", source.id(), Set.of()).get(0).id());
+        var remaining = board().searchLinks("Цель", source.id(), Set.of(target.id()));
+        assertEquals(30, remaining.size());
+        assertFalse(ids(remaining).contains(target.id()));
+    }
+
     @Test public void expiredClosedTaskCannotReopenThroughQuickActionOrEditor() throws Exception {
         Task task = create("Просроченная", "Дача", TODAY, null);
         var tomorrow = NOW.plusDays(1);
@@ -162,6 +186,9 @@ public final class TrackRepositoryTest {
         assertThrows(IOException.class, () -> repo.save(closed,
                 withoutDeadline.changeStatus(Task.Status.OPEN, null, tomorrow), null, tomorrow));
         assertThrows(IOException.class, () -> repo.save(closed, withoutDeadline, null, tomorrow));
+        for (Task.Status status : List.of(Task.Status.DONE, Task.Status.DUPLICATE))
+            assertThrows(IOException.class, () -> repo.save(closed,
+                    closed.changeStatus(status, TODAY, tomorrow), null, tomorrow));
         assertEquals(closed, board().task(task.id()));
         assertEquals(List.of(), board().searchBacklog("Просроченная", Set.of("Дача"), false));
     }

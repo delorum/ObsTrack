@@ -53,12 +53,12 @@ public final class TrackRepository {
         if (original == null && updated.status() != Task.Status.OPEN)
             throw new IOException("Новая задача должна быть в статусе «Не сделано».");
         LocalDate today = now.toLocalDate();
-        if (original != null && original.status() != Task.Status.OPEN) {
-            if (updated.status() == Task.Status.OPEN
-                    && (original.reopeningLocked(today) || updated.deadlinePassed(today)))
-                throw new IOException("Срок истёк. Задачу нельзя переоткрыть.");
-            if (original.reopeningLocked(today) && !Objects.equals(original.due(), updated.due()))
-                throw new IOException("Срок закрытой задачи уже истёк.");
+        if (original != null) {
+            if (original.status() != updated.status()
+                    && (original.deadlinePassed(today) || updated.deadlinePassed(today)))
+                throw new IOException("Срок истёк. Статус задачи нельзя изменить.");
+            if (original.deadlinePassed(today) && !Objects.equals(original.due(), updated.due()))
+                throw new IOException("Срок задачи уже истёк.");
         }
         if (!data.locations.contains(updated.location())) throw new IOException("Местоположение больше не существует");
         if (planned != null && updated.status() == Task.Status.OPEN) requirePlanningDate(planned, today);

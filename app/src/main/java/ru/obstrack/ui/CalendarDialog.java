@@ -181,8 +181,9 @@ final class CalendarDialog {
                 text.append('\n');
                 appendColor(text, Integer.toString(counts.planned()), Ui.ACCENT);
                 description += " · Запланировано: " + counts.planned();
-            } else if (counts.solved() + counts.otherClosed() > 0) {
-                text.append('\n');
+            }
+            if (counts.solved() + counts.otherClosed() > 0) {
+                text.append(counts.planned() > 0 ? " · " : "\n");
                 appendColor(text, Integer.toString(counts.solved()), SOLVED);
                 text.append('/');
                 appendColor(text, Integer.toString(counts.otherClosed()), Ui.RED);

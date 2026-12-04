@@ -29,9 +29,9 @@ final class BoardRows extends RecyclerView.Adapter<BoardRows.Holder> {
         void toggleClosed();
     }
 
-    record Row(Task task, String label, boolean urgent, boolean expanded, boolean reopeningLocked, boolean backlog, int type) {
-        static Row task(Task task, String hint, boolean urgent, boolean expanded, boolean reopeningLocked, boolean backlog) {
-            return new Row(task, hint, urgent, expanded, reopeningLocked, backlog, 0);
+    record Row(Task task, String label, boolean urgent, boolean expanded, boolean statusLocked, boolean backlog, int type) {
+        static Row task(Task task, String hint, boolean urgent, boolean expanded, boolean statusLocked, boolean backlog) {
+            return new Row(task, hint, urgent, expanded, statusLocked, backlog, 0);
         }
         static Row heading(String title, boolean expanded) { return new Row(null, title, false, expanded, false, false, 1); }
         static Row message(String title) { return new Row(null, title, false, false, false, false, 2); }
@@ -90,7 +90,7 @@ final class BoardRows extends RecyclerView.Adapter<BoardRows.Holder> {
         for (int pos = 0; pos < items.size(); pos++) {
             var item = items.get(pos);
             if (!id.equals(item.key())) continue;
-            items.set(pos, Row.task(item.task, item.label, item.urgent, value, item.reopeningLocked, item.backlog));
+            items.set(pos, Row.task(item.task, item.label, item.urgent, value, item.statusLocked, item.backlog));
             notifyItemChanged(pos);
             return;
         }
@@ -114,15 +114,23 @@ final class BoardRows extends RecyclerView.Adapter<BoardRows.Holder> {
             container.setLayoutParams(params);
             if (type != 0) {
                 title = type == 1 ? Ui.action(context, "", actions::toggleClosed) : Ui.label(context, "", 15);
-                Ui.pad(title, 8, 8);
-                container.addView(title);
+                if (type == 1) {
+                    var heading = Ui.row(context);
+                    expand = Ui.icon(context, R.drawable.ic_right, "Показать завершённые задачи", actions::toggleClosed);
+                    Ui.icon(heading, expand);
+                    Ui.add(heading, title, 0, Ui.WRAP, 1);
+                    container.addView(heading);
+                } else {
+                    Ui.pad(title, 8, 8);
+                    container.addView(title);
+                }
                 return;
             }
 
             container.setBackground(Ui.surface());
             var main = Ui.row(context);
             container.addView(main);
-            expand = Ui.icon(context, R.drawable.ic_down, "Подробности", () -> actions.toggle(row.task));
+            expand = Ui.icon(context, R.drawable.ic_right, "Подробности", () -> actions.toggle(row.task));
             Ui.icon(main, expand);
             var text = Ui.column(context);
             text.setMinimumHeight(Ui.dp(context, 48));
@@ -152,8 +160,8 @@ final class BoardRows extends RecyclerView.Adapter<BoardRows.Holder> {
             if (row.type != 0) {
                 title.setText(row.label);
                 if (row.type == 1) {
-                    title.setCompoundDrawablesRelativeWithIntrinsicBounds(0, 0,
-                            row.expanded ? R.drawable.ic_down : R.drawable.ic_right, 0);
+                    expand.setImageResource(row.expanded ? R.drawable.ic_down : R.drawable.ic_right);
+                    expand.setContentDescription(row.expanded ? "Свернуть завершённые задачи" : "Показать завершённые задачи");
                 }
                 return;
             }
@@ -164,9 +172,9 @@ final class BoardRows extends RecyclerView.Adapter<BoardRows.Holder> {
             hint.setText(row.label);
             hint.setVisibility(row.label.isEmpty() ? View.GONE : View.VISIBLE);
             hint.setTextColor(row.urgent ? Ui.RED : Ui.SECONDARY);
-            expand.setRotation(row.expanded ? 180 : 0);
+            expand.setImageResource(row.expanded ? R.drawable.ic_down : R.drawable.ic_right);
             expand.setContentDescription(row.expanded ? "Свернуть подробности" : "Показать подробности");
-            primary.setVisibility(row.reopeningLocked ? View.INVISIBLE : View.VISIBLE);
+            primary.setVisibility(!row.backlog && row.statusLocked ? View.INVISIBLE : View.VISIBLE);
             primary.setLongClickable(!row.backlog);
             if (row.backlog) {
                 primary.setImageResource(R.drawable.ic_schedule_today);

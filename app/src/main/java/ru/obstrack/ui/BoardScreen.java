@@ -325,7 +325,7 @@ public final class BoardScreen implements BoardRows.Actions {
             }
         }
         return BoardRows.Row.task(task, String.join(" · ", hints), urgent, expanded.contains(task.id()),
-                task.reopeningLocked(board.today()), withPlans);
+                task.deadlinePassed(board.today()), withPlans);
     }
 
     @Override public void toggle(Task task) {
@@ -347,12 +347,12 @@ public final class BoardScreen implements BoardRows.Actions {
         if (busy) return;
         var today = LocalDate.now();
         if (backlog) actions.schedule(task, today, true);
-        else if (!task.reopeningLocked(today))
+        else if (!task.deadlinePassed(today))
             actions.status(task, task.status() == Task.Status.OPEN ? Task.Status.DONE : Task.Status.OPEN);
     }
 
     @Override public void statusMenu(Task task) {
-        if (busy || backlog || task.reopeningLocked(LocalDate.now())) return;
+        if (busy || backlog || task.deadlinePassed(LocalDate.now())) return;
         if (task.status() != Task.Status.OPEN) {
             Dialogs.menu(context, new String[]{"Не сделано"}, index -> actions.status(task, Task.Status.OPEN));
         } else {

@@ -61,16 +61,16 @@ public final class Board {
     public record DayCounts(int planned, int solved, int otherClosed) {}
 
     public DayCounts dayCounts(LocalDate date) {
+        int open = 0;
         if (!date.isBefore(today)) {
-            int open = 0;
             for (UUID id : plans.getOrDefault(date, List.of()))
                 if (tasks.get(id).status() == Task.Status.OPEN) open++;
-            return new DayCounts(open, 0, 0);
         }
+        if (date.isAfter(today)) return new DayCounts(open, 0, 0);
         var closed = results.getOrDefault(date, List.of());
         int solved = 0;
         for (UUID id : closed) if (tasks.get(id).status() == Task.Status.DONE) solved++;
-        return new DayCounts(0, solved, closed.size() - solved);
+        return new DayCounts(open, solved, closed.size() - solved);
     }
 
     public boolean matchesPlanning(Task task, boolean scheduledOnly) {
@@ -93,10 +93,14 @@ public final class Board {
         return matches.stream().map(Match::task).collect(toList());
     }
 
-    public List<Task> searchLinks(String query, UUID exclude) {
+    public List<Task> searchLinks(String query, UUID source, Set<UUID> linked) {
         String key = normalize(query.strip());
-        return tasks.values().stream().filter(task -> !task.id().equals(exclude))
-                .map(task -> new Match(task, rank(titles.get(task.id()), key), Long.MAX_VALUE))
+        return tasks.values().stream().filter(task -> !task.id().equals(source) && !linked.contains(task.id()))
+                .map(task -> {
+                    String title = titles.get(task.id());
+                    int ranking = rank(title, key);
+                    return new Match(task, ranking < 0 || title.equals(key) ? ranking : ranking + 1, Long.MAX_VALUE);
+                })
                 .filter(match -> match.rank >= 0)
                 .sorted(Comparator.comparingInt(Match::rank)
                         .thenComparing(match -> titles.get(match.task.id())))

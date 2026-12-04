@@ -63,13 +63,11 @@ public final class TaskEditor {
         form.icon(R.drawable.ic_save, "Сохранить задачу", () -> save(save));
         title = form.field("Заголовок", task == null ? "" : task.title(), false);
         var selectors = Ui.row(context);
-        boolean reopeningLocked = task != null && task.reopeningLocked(LocalDate.now());
+        boolean statusLocked = task != null && task.deadlinePassed(LocalDate.now());
         if (task != null) {
             var statusButton = Ui.action(context, status.label, () -> {});
-            var statuses = reopeningLocked
-                    ? List.of(Task.Status.DONE, Task.Status.CANCELLED, Task.Status.DUPLICATE)
-                    : List.of(Task.Status.values());
-            statusButton.setOnClickListener(v -> Form.select(context, statuses, status, value -> {
+            statusButton.setEnabled(!statusLocked);
+            statusButton.setOnClickListener(v -> Form.select(context, List.of(Task.Status.values()), status, value -> {
                 status = value;
                 statusButton.setText(value.label);
                 if (value != Task.Status.OPEN && closedOn == null) closedOn = LocalDate.now();
@@ -87,7 +85,7 @@ public final class TaskEditor {
 
         var dates = Ui.row(context);
         var deadline = Form.date(context, "Сделать до", due, true, value -> due = value);
-        deadline.setEnabled(!reopeningLocked);
+        deadline.setEnabled(!statusLocked);
         Ui.add(dates, deadline, 0, Ui.WRAP, 1);
         Ui.add(dates, Form.date(context, "Сделать после", after, true, value -> after = value), 0, Ui.WRAP, 1);
         Form.add(form.body, dates);
@@ -197,9 +195,11 @@ public final class TaskEditor {
                 .setNegativeButton("Отмена", null).create();
         var refresh = (java.util.function.Consumer<String>) text -> {
             results.removeAllViews();
-            for (Task target : board.searchLinks(text, id)) {
-                if (links.getOrDefault(type, List.of()).contains(target.id())) continue;
-                results.addView(Ui.action(context, target.title(), () -> {
+            var linked = java.util.Set.copyOf(links.getOrDefault(type, List.of()));
+            for (Task target : board.searchLinks(text, id, linked)) {
+                String label = target.status() == Task.Status.OPEN
+                        ? target.title() : target.title() + " · " + target.status().label;
+                results.addView(Ui.action(context, label, () -> {
                     links.computeIfAbsent(type, key -> new ArrayList<>()).add(target.id());
                     dialog.dismiss();
                     renderLinks();
