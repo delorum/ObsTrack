@@ -98,7 +98,7 @@ public final class BoardScreen implements BoardRows.Actions {
         dayBar = Ui.row(context);
         Ui.pad(dayBar, 10, 0);
         Ui.icon(dayBar, Ui.icon(context, R.drawable.ic_left, "Предыдущий день", () -> showDay(day.minusDays(1))));
-        dateLabel = Ui.action(context, "", () -> CalendarDialog.show(context, day, false, board, null, this::showDay));
+        dateLabel = Ui.action(context, "", () -> CalendarDialog.show(context, day, false, board, null, null, this::showDay));
         dateLabel.setGravity(Gravity.CENTER);
         Ui.add(dayBar, dateLabel, 0, Ui.WRAP, 1);
         Ui.icon(dayBar, Ui.icon(context, R.drawable.ic_right, "Следующий день", () -> showDay(day.plusDays(1))));
@@ -372,7 +372,7 @@ public final class BoardScreen implements BoardRows.Actions {
             Dialogs.menu(context, new String[]{"Запланировать на сегодня", "Запланировать на другую дату", "В начало списка"},
                     index -> {
                         if (index == 0) actions.schedule(task, LocalDate.now(), true);
-                        if (index == 1) CalendarDialog.show(context, null, false, board, LocalDate.now(),
+                        if (index == 1) CalendarDialog.show(context, null, false, board, LocalDate.now(), task.due(),
                                 date -> actions.schedule(task, date, true));
                         if (index == 2) actions.move(task, null, null);
                     });

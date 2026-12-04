@@ -45,6 +45,7 @@ final class CalendarDialog {
     private final LocalDate today = LocalDate.now();
     private final LocalDate selected;
     private final LocalDate minimum;
+    private final LocalDate maximum;
     private final Board board;
     private final Consumer<LocalDate> result;
     private final AlertDialog dialog;
@@ -55,23 +56,26 @@ final class CalendarDialog {
     private YearMonth month;
 
     static void show(Context context, LocalDate selected, boolean clearable, Consumer<LocalDate> result) {
-        show(context, selected, clearable, null, null, result);
+        show(context, selected, clearable, null, null, null, result);
     }
 
     static void show(Context context, LocalDate selected, boolean clearable, Board board,
-                     LocalDate minimum, Consumer<LocalDate> result) {
-        new CalendarDialog(context, selected, clearable, board, minimum, result).open();
+                     LocalDate minimum, LocalDate maximum, Consumer<LocalDate> result) {
+        new CalendarDialog(context, selected, clearable, board, minimum, maximum, result).open();
     }
 
     private CalendarDialog(Context context, LocalDate selected, boolean clearable, Board board,
-                           LocalDate minimum, Consumer<LocalDate> result) {
+                           LocalDate minimum, LocalDate maximum, Consumer<LocalDate> result) {
         this.context = context;
         this.selected = selected;
         this.board = board;
         this.minimum = minimum;
+        this.maximum = maximum;
         this.result = result;
         LocalDate anchor = selected != null && MonthGrid.supportsYear(selected.getYear()) ? selected : today;
         if (minimum != null && anchor.isBefore(minimum)) anchor = minimum;
+        if (maximum != null && anchor.isAfter(maximum) && (minimum == null || !maximum.isBefore(minimum)))
+            anchor = maximum;
         month = YearMonth.from(anchor);
 
         var content = Ui.column(context);
@@ -135,7 +139,7 @@ final class CalendarDialog {
     }
 
     private void changeMonth(YearMonth value) {
-        if (!available(value)) return;
+        if (!MonthGrid.supportsYear(value.getYear())) return;
         month = value;
         String caption = capitalize(value.format(MONTH));
         title.setText(caption);
@@ -152,7 +156,8 @@ final class CalendarDialog {
             if (date == null) continue;
             boolean chosen = date.equals(selected);
             boolean current = date.equals(today);
-            boolean enabled = minimum == null || !date.isBefore(minimum);
+            boolean enabled = (minimum == null || !date.isBefore(minimum))
+                    && (maximum == null || !date.isAfter(maximum));
             cell.setEnabled(enabled);
             cell.setTextColor(!enabled ? Ui.SECONDARY : chosen || current ? Ui.ACCENT : Ui.TEXT);
             bindDate(cell, date, current);
@@ -169,7 +174,9 @@ final class CalendarDialog {
     }
 
     private boolean available(YearMonth value) {
-        return MonthGrid.supportsYear(value.getYear()) && (minimum == null || !value.atEndOfMonth().isBefore(minimum));
+        return MonthGrid.supportsYear(value.getYear())
+                && (minimum == null || !value.atEndOfMonth().isBefore(minimum))
+                && (maximum == null || !value.atDay(1).isAfter(maximum));
     }
 
     private void bindDate(TextView cell, LocalDate date, boolean current) {
@@ -232,7 +239,7 @@ final class CalendarDialog {
                     }
                     YearMonth target = YearMonth.of(value, option);
                     if (!available(target)) {
-                        year.layout().setError("Выберите текущий или будущий месяц");
+                        year.layout().setError("Выберите месяц в доступном диапазоне");
                         return;
                     }
                     Dialogs.dismissKeyboard(year.input());

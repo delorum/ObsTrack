@@ -98,7 +98,7 @@ public final class TaskEditor {
                 }));
         Form.add(form.body, closedButton);
         planButton = Ui.action(context, "", () -> CalendarDialog.show(context, planned, true,
-                board, LocalDate.now(), date -> {
+                board, LocalDate.now(), due, date -> {
                     planned = date;
                     updateClosed();
                 }));

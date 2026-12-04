@@ -69,7 +69,7 @@ public final class TrackRepository {
                 throw new IOException("Срок задачи уже истёк.");
         }
         if (!data.locations.contains(updated.location())) throw new IOException("Местоположение больше не существует");
-        if (planned != null && updated.status() == Task.Status.OPEN) requirePlanningDate(planned, today);
+        if (planned != null && updated.status() == Task.Status.OPEN) requirePlanningDate(planned, today, updated.due());
         var edit = new VaultEdit(data, journal);
         edit.put(updated);
         if (planned != null && updated.status() == Task.Status.OPEN) edit.schedule(updated.id(), planned, true);
@@ -82,8 +82,11 @@ public final class TrackRepository {
     }
 
     public void schedule(UUID id, LocalDate date, boolean add, LocalDate today) throws IOException {
-        if (add) requirePlanningDate(date, today);
-        if (add && require(id).status() != Task.Status.OPEN) throw new IOException("Задача уже закрыта");
+        if (add) {
+            Task task = require(id);
+            if (task.status() != Task.Status.OPEN) throw new IOException("Задача уже закрыта");
+            requirePlanningDate(date, today, task.due());
+        }
         var edit = new VaultEdit(data, journal);
         edit.schedule(id, date, add);
         edit.commit();
@@ -153,8 +156,10 @@ public final class TrackRepository {
         return new Refresh(cancelled, added);
     }
 
-    private static void requirePlanningDate(LocalDate date, LocalDate today) throws IOException {
+    private static void requirePlanningDate(LocalDate date, LocalDate today, LocalDate due) throws IOException {
         if (date.isBefore(today)) throw new IOException("Запланировать задачу можно на сегодня или на будущую дату.");
+        if (due != null && date.isAfter(due))
+            throw new IOException("Выберите дату не позже срока «Сделать до» (" + due + ").");
     }
 
     private Task require(UUID id) throws IOException {

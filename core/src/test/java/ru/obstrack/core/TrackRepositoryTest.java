@@ -234,6 +234,23 @@ public final class TrackRepositoryTest {
         assertTrue(board().closed(TODAY).isEmpty());
     }
 
+    @Test public void schedulingCannotPassDeadlineButAllowsDeadlineDay() throws Exception {
+        LocalDate due = TODAY.plusDays(2);
+        Task task = create("Задача со сроком", Task.ANYWHERE, due, null);
+        assertThrows(IOException.class, () -> repo.schedule(task.id(), due.plusDays(1), true, TODAY));
+        repo.schedule(task.id(), due, true, TODAY);
+        assertEquals(List.of(task.id()), ids(board().planned(due)));
+
+        var changed = task.edit(task.title(), task.details(), task.motivation(), TODAY, task.after(),
+                task.location(), task.comments(), task.links());
+        assertThrows(IOException.class, () -> repo.save(task, changed, due, NOW));
+        assertEquals(due, board().task(task.id()).due());
+
+        Task expired = create("Просроченная", Task.ANYWHERE, TODAY.minusDays(1), null);
+        assertThrows(IOException.class, () -> repo.schedule(expired.id(), TODAY, true, TODAY));
+        assertTrue(board().planned(TODAY).isEmpty());
+    }
+
     @Test public void plannedFilterIncludesTodayAndFutureButNotHistoricalPlans() throws Exception {
         Task morning = create("План утром", "Дача", null, null);
         Task future = create("План потом", "Дача", null, null);
