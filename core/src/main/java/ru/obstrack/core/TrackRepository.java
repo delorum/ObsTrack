@@ -34,7 +34,7 @@ public final class TrackRepository {
         VaultData cached = previous == null ? null : previous.data;
         data = null;
         if (journal.recover()) cached = null;
-        var children = storage.children(Paths.ROOT);
+        var children = VaultData.trackedChildren(storage, Paths.ROOT);
         if (children == null || children.isEmpty()) initialize();
         var loaded = VaultData.load(storage, cached);
         loaded.reconcileClosedIndex(journal);

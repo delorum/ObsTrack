@@ -134,16 +134,20 @@ public final class TrackRepositoryTest {
         String base = Paths.task(original).replaceFirst("\\.md$", "");
         String conflict = base + ".sync-conflict-20261204-201212-ABCDEFG.md";
         String repeated = base + ".sync-conflict-20261204-201212-ABCDEFG.sync-conflict-20261205-083000.md";
-        for (String file : List.of(conflict, repeated)) vault.write(file, "Неполная конфликтная копия");
+        String dayCopy = Paths.plan(TODAY).replace("План.md", "План.sync-conflict-mine.md");
+        String chronologyCopy = Paths.DAYS + "/sync-conflict-top";
+        var copies = List.of(conflict, repeated, dayCopy, chronologyCopy, Paths.ROOT + "/Бэклог.sync-conflict.txt",
+                Paths.TASKS + "/SYNC-CONFLICT.txt", Paths.TRIGGERS + "/sync-conflict.txt");
+        for (String file : copies) vault.write(file, "Неполная конфликтная копия");
         vault.readFiles.clear();
         reopen();
         assertEquals(original, board().task(original.id()));
-        assertFalse(vault.readFiles.contains(conflict));
-        assertFalse(vault.readFiles.contains(repeated));
-        assertEquals("Неполная конфликтная копия", vault.read(conflict));
+        for (String file : copies) {
+            assertFalse(vault.readFiles.contains(file));
+            assertEquals("Неполная конфликтная копия", vault.read(file));
+        }
 
-        String unrelated = base + ".sync-conflict-mine.md";
-        vault.write(unrelated, "Посторонний файл");
+        vault.write(Paths.DAYS + "/посторонний файл.md", "Посторонний файл");
         assertThrows(IOException.class, this::reopen);
     }
 

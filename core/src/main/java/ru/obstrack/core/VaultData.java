@@ -19,9 +19,6 @@ final class VaultData {
     static final String RESULT_HEADING = "Итоги";
     static final List<String> DEFAULT_LOCATIONS = List.of(Task.ANYWHERE, "Квартира", "Дача", "За ноутом", "Работа");
     private static final Pattern TASK_BUCKET = Pattern.compile("[0-9a-f]{2}");
-    private static final Pattern CONFLICT_NOTE = Pattern.compile(
-            "([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})"
-                    + "(?:\\.sync-conflict-\\d{8}-\\d{6}(?:-(?i:[a-z2-7]{7}))?)+\\.md");
     private static final Pattern DATE = Pattern.compile("\\d{4}-\\d{2}-\\d{2}");
 
     final Map<UUID, Task> tasks = new LinkedHashMap<>();
@@ -38,7 +35,7 @@ final class VaultData {
 
     static VaultData load(Storage store, VaultData previous) throws IOException {
         var data = new VaultData();
-        var children = store.children(Paths.ROOT);
+        var children = trackedChildren(store, Paths.ROOT);
         if (children == null) throw invalid(Paths.ROOT, "папка отсутствует");
         var expected = new HashMap<>(Map.of("Задачи", Storage.Kind.DIRECTORY, "Триггеры", Storage.Kind.DIRECTORY,
                 "Хроника", Storage.Kind.DIRECTORY, "Бэклог.md", Storage.Kind.FILE,
@@ -93,7 +90,6 @@ final class VaultData {
             if (bucket.getValue() != Storage.Kind.DIRECTORY || !TASK_BUCKET.matcher(bucket.getKey()).matches())
                 throw invalid(base, "ожидается папка задач");
             for (var child : children(store, base).entrySet()) {
-                if (isTaskConflictCopy(bucket.getKey(), child)) continue;
                 String path = base + "/" + child.getKey();
                 UUID id = noteId(path, child);
                 String revision = store.revision(path);
@@ -185,12 +181,6 @@ final class VaultData {
         if (!closed.isEmpty()) throw invalid(Paths.results(closed.keySet().iterator().next()), "отсутствуют итоги");
     }
 
-    private static boolean isTaskConflictCopy(String bucket, Map.Entry<String, Storage.Kind> child) {
-        if (child.getValue() != Storage.Kind.FILE) return false;
-        var match = CONFLICT_NOTE.matcher(child.getKey());
-        return match.matches() && match.group(1).startsWith(bucket);
-    }
-
     private static UUID noteId(String path, Map.Entry<String, Storage.Kind> child) throws IOException {
         String name = child.getKey();
         try {
@@ -204,8 +194,21 @@ final class VaultData {
         }
     }
 
+    static Map<String, Storage.Kind> trackedChildren(Storage store, String path) throws IOException {
+        var entries = store.children(path);
+        if (entries == null || entries.entrySet().stream().noneMatch(VaultData::isConflictCopy)) return entries;
+        var filtered = new LinkedHashMap<>(entries);
+        filtered.entrySet().removeIf(VaultData::isConflictCopy);
+        return filtered;
+    }
+
+    private static boolean isConflictCopy(Map.Entry<String, Storage.Kind> child) {
+        return child.getValue() == Storage.Kind.FILE
+                && child.getKey().toLowerCase(java.util.Locale.ROOT).contains("sync-conflict");
+    }
+
     private static Map<String, Storage.Kind> children(Storage store, String path) throws IOException {
-        var result = store.children(path);
+        var result = trackedChildren(store, path);
         if (result == null) throw invalid(path, "папка исчезла во время чтения");
         return result;
     }
