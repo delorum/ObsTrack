@@ -1,0 +1,6 @@
+.gradle/
+.kotlin/
+**/build/
+dist/
+local.properties
+obs_track_first_prompt.txt

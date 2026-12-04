@@ -1,0 +1,106 @@
+package ru.obstrack.core;
+
+import java.time.LocalDate;
+import java.time.OffsetDateTime;
+import java.util.ArrayList;
+import java.util.EnumMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.UUID;
+
+public record Task(UUID id, String title, String details, String motivation, Status status,
+                   OffsetDateTime created, OffsetDateTime statusChanged, LocalDate closedOn,
+                   LocalDate due, LocalDate after, String location, UUID trigger,
+                   List<Comment> comments, Map<Relation, List<UUID>> links) {
+    public static final String ANYWHERE = "Любое";
+
+    public enum Status {
+        OPEN("Не сделано"), DONE("Решено"), CANCELLED("Отменено"), DUPLICATE("Дубликат");
+        public final String label;
+        Status(String label) { this.label = label; }
+        @Override public String toString() { return label; }
+    }
+
+    public enum Relation {
+        PARENTS("Родители", "parents"), CHILDREN("Подзадачи", "children"),
+        RELATED("Связанные", "related"), DUPLICATES("Дублирует", "duplicates"),
+        DUPLICATED_BY("Дубликаты", "duplicated_by");
+        public final String label;
+        public final String key;
+        Relation(String label, String key) { this.label = label; this.key = key; }
+        public Relation reverse() {
+            return switch (this) {
+                case PARENTS -> CHILDREN;
+                case CHILDREN -> PARENTS;
+                case RELATED -> RELATED;
+                case DUPLICATES -> DUPLICATED_BY;
+                case DUPLICATED_BY -> DUPLICATES;
+            };
+        }
+    }
+
+    public record Comment(UUID id, OffsetDateTime date, String text, boolean statusChange) {
+        public Comment {
+            Objects.requireNonNull(id);
+            Objects.requireNonNull(date);
+            if (text.isBlank()) throw new IllegalArgumentException("Пустой комментарий");
+        }
+    }
+
+    public Task {
+        title = title.strip();
+        if (title.isEmpty() || title.lines().count() > 1 || title.contains("\r") || title.contains("\n"))
+            throw new IllegalArgumentException("Введите заголовок в одну строку");
+        if ((status == Status.OPEN) != (closedOn == null))
+            throw new IllegalArgumentException("Дата закрытия не соответствует статусу");
+        if (location.isBlank()) throw new IllegalArgumentException("Выберите местоположение");
+        comments = List.copyOf(comments);
+        if (comments.stream().map(Comment::id).distinct().count() != comments.size())
+            throw new IllegalArgumentException("Повторяющийся комментарий");
+        var copy = new EnumMap<Relation, List<UUID>>(Relation.class);
+        links.forEach((type, ids) -> {
+            if (ids.contains(id) || ids.stream().distinct().count() != ids.size())
+                throw new IllegalArgumentException("Некорректная связь задачи");
+            if (!ids.isEmpty()) copy.put(type, List.copyOf(ids));
+        });
+        links = Map.copyOf(copy);
+    }
+
+    public static Task create(UUID id, String title, String location, OffsetDateTime now,
+                              LocalDate due, UUID trigger) {
+        return new Task(id, title, "", "", Status.OPEN, now, now, null, due, null,
+                location, trigger, List.of(), Map.of());
+    }
+
+    public Task edit(String title, String details, String motivation, LocalDate due,
+                     LocalDate after, String location, List<Comment> comments,
+                     Map<Relation, List<UUID>> links) {
+        return new Task(id, title, details, motivation, status, created, statusChanged, closedOn,
+                due, after, location, trigger, comments, links);
+    }
+
+    public Task changeStatus(Status next, LocalDate date, OffsetDateTime now) {
+        if (next == Status.OPEN) date = null;
+        if (next == status && Objects.equals(date, closedOn)) return this;
+        var history = new ArrayList<>(comments);
+        String message = next == status
+                ? "Дата закрытия изменена с " + closedOn + " на " + date
+                : "Статус изменён: «" + status + "» → «" + next + "»";
+        history.add(new Comment(UUID.randomUUID(), now, message, true));
+        return new Task(id, title, details, motivation, next, created, next == status ? statusChanged : now,
+                date, due, after, location, trigger, history, links);
+    }
+
+    public Task relate(Relation type, UUID other, boolean add) {
+        var changed = new EnumMap<Relation, List<UUID>>(Relation.class);
+        changed.putAll(links);
+        var ids = new ArrayList<>(linked(type));
+        if (add && !ids.contains(other)) ids.add(other);
+        if (!add) ids.remove(other);
+        changed.put(type, ids);
+        return edit(title, details, motivation, due, after, location, comments, changed);
+    }
+
+    public List<UUID> linked(Relation type) { return links.getOrDefault(type, List.of()); }
+}

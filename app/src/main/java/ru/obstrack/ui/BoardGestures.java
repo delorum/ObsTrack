@@ -1,0 +1,79 @@
+package ru.obstrack.ui;
+
+import androidx.recyclerview.widget.ItemTouchHelper;
+import androidx.recyclerview.widget.RecyclerView;
+
+import java.util.List;
+
+import ru.obstrack.core.Task;
+
+final class BoardGestures extends ItemTouchHelper.SimpleCallback {
+    interface Actions {
+        boolean enabled();
+        boolean backlog();
+        boolean canDrag();
+        boolean sameGroup(Task first, Task second);
+        void move(Task task, Task target);
+        void swiped(Task task);
+    }
+
+    private final BoardRows rows;
+    private final Actions actions;
+    private Task dragged;
+    private int origin;
+    private int finalPosition;
+    private List<Task> initialOrder;
+
+    BoardGestures(BoardRows rows, Actions actions) {
+        super(0, 0);
+        this.rows = rows;
+        this.actions = actions;
+    }
+
+    @Override public int getMovementFlags(RecyclerView recycler, RecyclerView.ViewHolder holder) {
+        Task task = rows.taskAt(holder.getAdapterPosition());
+        if (!actions.enabled() || task == null || task.status() != Task.Status.OPEN) return 0;
+        int drag = actions.canDrag() ? ItemTouchHelper.UP | ItemTouchHelper.DOWN : 0;
+        int swipe = actions.backlog() ? ItemTouchHelper.RIGHT : ItemTouchHelper.LEFT | ItemTouchHelper.RIGHT;
+        return makeMovementFlags(drag, swipe);
+    }
+
+    @Override public boolean onMove(RecyclerView recycler, RecyclerView.ViewHolder from, RecyclerView.ViewHolder to) {
+        int source = from.getAdapterPosition();
+        int destination = to.getAdapterPosition();
+        Task first = rows.taskAt(source);
+        Task second = rows.taskAt(destination);
+        if (first == null || second == null || second.status() != Task.Status.OPEN
+                || !actions.sameGroup(first, second)) return false;
+        if (dragged == null) {
+            dragged = first;
+            origin = source;
+            initialOrder = rows.taskOrder();
+        }
+        finalPosition = destination;
+        // The extra page may arrive during drag auto-scroll. Keep original positions for the new rows.
+        if (destination >= initialOrder.size()) {
+            var extended = new java.util.ArrayList<>(initialOrder);
+            extended.addAll(rows.taskOrder().subList(initialOrder.size(), rows.getItemCount()));
+            initialOrder = extended;
+        }
+        rows.move(source, destination);
+        return true;
+    }
+
+    @Override public void clearView(RecyclerView recycler, RecyclerView.ViewHolder holder) {
+        super.clearView(recycler, holder);
+        Task task = dragged;
+        dragged = null;
+        if (task != null && actions.enabled() && finalPosition != origin)
+            actions.move(task, initialOrder.get(finalPosition));
+        initialOrder = null;
+    }
+
+    @Override public void onSwiped(RecyclerView.ViewHolder holder, int direction) {
+        int position = holder.getAdapterPosition();
+        Task task = rows.taskAt(position);
+        if (position != RecyclerView.NO_POSITION) rows.notifyItemChanged(position);
+        if (task != null && actions.enabled()) actions.swiped(task);
+    }
+}

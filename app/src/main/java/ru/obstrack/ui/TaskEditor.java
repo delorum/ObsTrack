@@ -1,0 +1,247 @@
+package ru.obstrack.ui;
+
+import android.app.Dialog;
+import android.content.Context;
+import android.view.View;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.TextView;
+
+import androidx.appcompat.app.AlertDialog;
+
+import java.time.LocalDate;
+import java.time.OffsetDateTime;
+import java.util.ArrayList;
+import java.util.EnumMap;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+
+import ru.obstrack.R;
+import ru.obstrack.core.Board;
+import ru.obstrack.core.Task;
+
+public final class TaskEditor {
+    public interface Save { void save(Task original, Task updated); }
+
+    private final Context context;
+    private final Board board;
+    private final Task original;
+    private final UUID id;
+    private final Form form;
+    private final Ui.Field title;
+    private final Ui.Field details;
+    private final Ui.Field motivation;
+    private final LinearLayout commentsPanel;
+    private final LinearLayout linkPanel;
+    private final TextView closedButton;
+    private final ArrayList<Task.Comment> comments;
+    private final Map<Task.Relation, List<UUID>> links = new EnumMap<>(Task.Relation.class);
+    private Task.Status status;
+    private String location;
+    private LocalDate due;
+    private LocalDate after;
+    private LocalDate closedOn;
+
+    public TaskEditor(Context context, Board board, Task task, Runnable back, Save save) {
+        this.context = context;
+        this.board = board;
+        original = task;
+        id = task == null ? UUID.randomUUID() : task.id();
+        comments = new ArrayList<>(task == null ? List.of() : task.comments());
+        if (task != null) task.links().forEach((type, ids) -> links.put(type, new ArrayList<>(ids)));
+        status = task == null ? Task.Status.OPEN : task.status();
+        location = task == null ? Task.ANYWHERE : task.location();
+        due = task == null ? null : task.due();
+        after = task == null ? null : task.after();
+        closedOn = task == null ? null : task.closedOn();
+
+        form = new Form(context, task == null ? "Новая задача" : "Задача", back);
+        form.icon(R.drawable.ic_save, "Сохранить задачу", () -> save(save));
+        title = form.field("Заголовок", task == null ? "" : task.title(), false);
+        var selectors = Ui.row(context);
+        var statusButton = Ui.action(context, status.label, () -> {});
+        statusButton.setOnClickListener(v -> Form.select(context, List.of(Task.Status.values()), status, value -> {
+            status = value;
+            statusButton.setText(value.label);
+            if (value != Task.Status.OPEN && closedOn == null) closedOn = LocalDate.now();
+            updateClosed();
+        }));
+        Ui.add(selectors, statusButton, 0, Ui.WRAP, 1);
+        var placeButton = Ui.action(context, location, () -> {});
+        placeButton.setOnClickListener(v -> Form.select(context, board.locations, location, value -> {
+            location = value;
+            placeButton.setText(value);
+        }));
+        Ui.add(selectors, placeButton, 0, Ui.WRAP, 1);
+        Form.add(form.body, selectors);
+
+        var dates = Ui.row(context);
+        Ui.add(dates, Form.date(context, "Сделать до", due, true, value -> due = value), 0, Ui.WRAP, 1);
+        Ui.add(dates, Form.date(context, "Сделать после", after, true, value -> after = value), 0, Ui.WRAP, 1);
+        Form.add(form.body, dates);
+
+        closedButton = Ui.action(context, "", () -> Dialogs.date(context,
+                closedOn == null ? LocalDate.now() : closedOn, date -> {
+                    closedOn = date;
+                    updateClosed();
+                }));
+        Form.add(form.body, closedButton);
+        updateClosed();
+
+        details = form.field("Подробности", task == null ? "" : task.details(), true);
+        motivation = form.field("Зачем делать", task == null ? "" : task.motivation(), true);
+
+        var linksRow = Ui.row(context);
+        Ui.add(linksRow, Ui.label(context, "Связи", 16), 0, Ui.WRAP, 1);
+        Ui.icon(linksRow, Ui.icon(context, R.drawable.ic_link, "Добавить связь",
+                () -> Form.select(context, List.of(Task.Relation.values()), null, this::findLink)));
+        Form.add(form.body, linksRow);
+        linkPanel = Ui.column(context);
+        form.body.addView(linkPanel);
+        renderLinks();
+
+        var commentsRow = Ui.row(context);
+        Ui.add(commentsRow, Ui.label(context, "Комментарии", 16), 0, Ui.WRAP, 1);
+        Ui.icon(commentsRow, Ui.icon(context, R.drawable.ic_add, "Добавить комментарий", () -> comment(null)));
+        Form.add(form.body, commentsRow);
+        commentsPanel = Ui.column(context);
+        form.body.addView(commentsPanel);
+        renderComments();
+        if (task == null) {
+            title.input().requestFocus();
+            title.input().postDelayed(() -> {
+                if (title.input().hasWindowFocus() && title.input().hasFocus())
+                    context.getSystemService(android.view.inputmethod.InputMethodManager.class)
+                            .showSoftInput(title.input(), android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT);
+            }, 180);
+        }
+    }
+
+    public View view() { return form.root; }
+
+    private void updateClosed() {
+        closedButton.setVisibility(status == Task.Status.OPEN ? View.GONE : View.VISIBLE);
+        closedButton.setText(context.getString(R.string.closed_date, closedOn));
+    }
+
+    private void save(Save callback) {
+        if (title.text().isBlank()) {
+            title.layout().setError("Укажите заголовок");
+            title.input().requestFocus();
+            return;
+        }
+        try {
+            var now = OffsetDateTime.now();
+            Task base = original == null ? Task.create(id, title.text(), location, now, due, null) : original;
+            Task updated = base.edit(title.text(), details.text(), motivation.text(), due, after, location, comments, links)
+                    .changeStatus(status, closedOn, now);
+            Dialogs.dismissKeyboard(title.input());
+            callback.save(original, updated);
+        } catch (IllegalArgumentException ex) {
+            new AlertDialog.Builder(context).setMessage(ex.getMessage()).setPositiveButton("ОК", null).show();
+        }
+    }
+
+    private void renderLinks() {
+        linkPanel.removeAllViews();
+        for (Task.Relation type : Task.Relation.values()) {
+            var ids = links.getOrDefault(type, List.of());
+            if (ids.isEmpty()) continue;
+            var caption = Ui.label(context, type.label, 13);
+            caption.setTextColor(Ui.SECONDARY);
+            Form.add(linkPanel, caption);
+            for (UUID other : ids) {
+                var row = Ui.row(context);
+                Task task = board.task(other);
+                Ui.add(row, Ui.label(context, task == null ? other.toString() : task.title(), 15), 0, Ui.WRAP, 1);
+                Ui.icon(row, Ui.icon(context, R.drawable.ic_clear, "Убрать связь", () -> {
+                    ids.remove(other);
+                    renderLinks();
+                }));
+                linkPanel.addView(row);
+            }
+        }
+        linkPanel.setVisibility(linkPanel.getChildCount() == 0 ? View.GONE : View.VISIBLE);
+    }
+
+    private void findLink(Task.Relation type) {
+        var box = Ui.column(context);
+        Ui.pad(box, 12, 8);
+        var field = Ui.field(context, "Поиск задачи", "", false);
+        box.addView(field.layout());
+        var scroll = new ScrollView(context);
+        var results = Ui.column(context);
+        scroll.addView(results);
+        Form.add(box, scroll);
+        var dialog = new AlertDialog.Builder(context).setTitle(type.label).setView(box)
+                .setNegativeButton("Отмена", null).create();
+        var refresh = (java.util.function.Consumer<String>) text -> {
+            results.removeAllViews();
+            for (Task target : board.searchLinks(text, id)) {
+                if (links.getOrDefault(type, List.of()).contains(target.id())) continue;
+                results.addView(Ui.action(context, target.title(), () -> {
+                    links.computeIfAbsent(type, key -> new ArrayList<>()).add(target.id());
+                    dialog.dismiss();
+                    renderLinks();
+                }));
+            }
+        };
+        Dialogs.changes(field, refresh);
+        refresh.accept("");
+        dialog.show();
+        focus(dialog, field);
+    }
+
+    private void renderComments() {
+        commentsPanel.removeAllViews();
+        for (var entry : comments) {
+            var column = Ui.column(context);
+            column.setBackground(Ui.surface());
+            var header = Ui.row(context);
+            Ui.pad(header, 8, 0);
+            String date = entry.date().toLocalDate() + " · " + entry.date().toLocalTime().withSecond(0).withNano(0);
+            Ui.add(header, Ui.label(context, date, 13), 0, Ui.WRAP, 1);
+            Ui.icon(header, Ui.icon(context, R.drawable.ic_delete, "Удалить комментарий", () -> {
+                comments.remove(entry);
+                renderComments();
+            }));
+            column.addView(header);
+            var text = Ui.label(context, entry.text(), 15);
+            Ui.pad(text, 8, 8);
+            Ui.selectable(text);
+            text.setOnClickListener(v -> comment(entry));
+            column.addView(text);
+            Form.add(commentsPanel, column);
+        }
+        commentsPanel.setVisibility(comments.isEmpty() ? View.GONE : View.VISIBLE);
+    }
+
+    private void comment(Task.Comment existing) {
+        var box = Ui.column(context);
+        Ui.pad(box, 12, 8);
+        var field = Ui.field(context, "Комментарий", existing == null ? "" : existing.text(), true);
+        box.addView(field.layout());
+        var dialog = new AlertDialog.Builder(context).setView(box).setNegativeButton("Отмена", null)
+                .setPositiveButton("Сохранить", null).create();
+        dialog.show();
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+            if (field.text().isBlank()) {
+                field.layout().setError("Введите комментарий");
+                return;
+            }
+            if (existing == null) comments.add(new Task.Comment(UUID.randomUUID(), OffsetDateTime.now(), field.text(), false));
+            else comments.set(comments.indexOf(existing),
+                    new Task.Comment(existing.id(), existing.date(), field.text(), existing.statusChange()));
+            dialog.dismiss();
+            renderComments();
+        });
+        focus(dialog, field);
+    }
+
+    private static void focus(Dialog dialog, Ui.Field field) {
+        field.input().requestFocus();
+        if (dialog.getWindow() != null)
+            dialog.getWindow().setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE);
+    }
+}

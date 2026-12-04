@@ -1,0 +1,352 @@
+package ru.obstrack.ui;
+
+import static java.util.stream.Collectors.toList;
+
+import android.content.Context;
+import android.os.Handler;
+import android.os.Looper;
+import android.view.Gravity;
+import android.view.View;
+import android.widget.LinearLayout;
+import android.widget.TextView;
+
+import androidx.appcompat.app.AlertDialog;
+import androidx.coordinatorlayout.widget.CoordinatorLayout;
+import androidx.recyclerview.widget.LinearLayoutManager;
+import androidx.recyclerview.widget.RecyclerView;
+
+import com.google.android.material.appbar.AppBarLayout;
+
+import java.time.LocalDate;
+import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Set;
+import java.util.UUID;
+import java.util.concurrent.Executor;
+
+import ru.obstrack.R;
+import ru.obstrack.core.Board;
+import ru.obstrack.core.Task;
+
+public final class BoardScreen implements BoardRows.Actions {
+    public interface Actions {
+        void edit(Task task, LocalDate dateForNew);
+        void status(Task task, Task.Status status);
+        void schedule(Task task, LocalDate date, boolean add);
+        void move(Task task, Task target, LocalDate date);
+        void refresh();
+        void settings();
+    }
+
+    private static final DateTimeFormatter DATE = DateTimeFormatter.ofPattern("EEE, d MMM yyyy", new Locale("ru"));
+    private final Context context;
+    private final Actions actions;
+    private final Executor searchWorker;
+    private final Handler ui = new Handler(Looper.getMainLooper());
+    private final LinearLayout root;
+    private final TextView heading;
+    private final LinearLayout dayBar;
+    private final TextView dateLabel;
+    private final CoordinatorLayout content;
+    private final AppBarLayout filterBar;
+    private final RecyclerView list;
+    private final BoardRows rows;
+    private final Set<String> placeFilter = new LinkedHashSet<>();
+    private final Set<UUID> expanded = new LinkedHashSet<>();
+    private final android.widget.ImageButton filters;
+    private Board board;
+    private LocalDate day = LocalDate.now();
+    private boolean backlog;
+    private boolean closedExpanded = true;
+    private String query = "";
+    private int pageSize = Board.PAGE_SIZE;
+    private List<Task> matches = List.of();
+    private int searchRevision;
+    private boolean searching;
+    private boolean busy;
+
+    public BoardScreen(Context context, Actions actions, Executor searchWorker) {
+        this.context = context;
+        this.actions = actions;
+        this.searchWorker = searchWorker;
+        root = Ui.column(context);
+        root.setBackgroundColor(Ui.BACKGROUND);
+
+        var toolbar = Ui.row(context);
+        Ui.pad(toolbar, 10, 0);
+        heading = Ui.label(context, "ObsTrack", 19);
+        heading.setSingleLine();
+        heading.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        Ui.add(toolbar, heading, 0, Ui.WRAP, 1);
+        var toggle = Ui.icon(context, R.drawable.ic_list, "Открыть бэклог", () -> {
+            backlog = !backlog;
+            displayMode();
+        });
+        Ui.icon(toolbar, toggle);
+        Ui.icon(toolbar, Ui.icon(context, R.drawable.ic_add, "Новая задача",
+                () -> actions.edit(null, backlog ? null : day)));
+        Ui.icon(toolbar, Ui.icon(context, R.drawable.ic_refresh, "Обновить", actions::refresh));
+        Ui.icon(toolbar, Ui.icon(context, R.drawable.ic_settings, "Настройки", actions::settings));
+        root.addView(toolbar);
+
+        dayBar = Ui.row(context);
+        Ui.pad(dayBar, 10, 0);
+        Ui.icon(dayBar, Ui.icon(context, R.drawable.ic_left, "Предыдущий день", () -> showDay(day.minusDays(1))));
+        dateLabel = Ui.action(context, "", () -> Dialogs.date(context, day, this::showDay));
+        dateLabel.setGravity(Gravity.CENTER);
+        Ui.add(dayBar, dateLabel, 0, Ui.WRAP, 1);
+        Ui.icon(dayBar, Ui.icon(context, R.drawable.ic_right, "Следующий день", () -> showDay(day.plusDays(1))));
+        Ui.icon(dayBar, Ui.icon(context, R.drawable.ic_today, "Сегодня", () -> showDay(LocalDate.now())));
+        root.addView(dayBar);
+
+        content = new CoordinatorLayout(context);
+        root.addView(content, new LinearLayout.LayoutParams(Ui.MATCH, 0, 1));
+        filterBar = new AppBarLayout(context);
+        filterBar.setBackgroundColor(Ui.BACKGROUND);
+        var filterRow = Ui.row(context);
+        Ui.pad(filterRow, 10, 4);
+        var field = Ui.field(context, "Поиск задач", "", false);
+        field.input().setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH);
+        field.input().setOnEditorActionListener((view, action, event) -> {
+            Dialogs.dismissKeyboard(field.input());
+            return true;
+        });
+        Dialogs.changes(field, value -> {
+            query = value;
+            pageSize = Board.PAGE_SIZE;
+            updateSearch(true);
+        });
+        Ui.add(filterRow, field.layout(), 0, Ui.WRAP, 1);
+        Ui.icon(filterRow, Ui.icon(context, R.drawable.ic_clear, "Очистить поиск", () -> field.input().setText("")));
+        filters = Ui.icon(context, R.drawable.ic_filter, "Местоположения", this::choosePlaces);
+        Ui.icon(filterRow, filters);
+        var filterParams = new AppBarLayout.LayoutParams(Ui.MATCH, Ui.WRAP);
+        filterParams.setScrollFlags(AppBarLayout.LayoutParams.SCROLL_FLAG_SCROLL
+                | AppBarLayout.LayoutParams.SCROLL_FLAG_ENTER_ALWAYS);
+        filterBar.addView(filterRow, filterParams);
+        content.addView(filterBar, new CoordinatorLayout.LayoutParams(Ui.MATCH, Ui.WRAP));
+
+        list = new RecyclerView(context);
+        list.setLayoutManager(new LinearLayoutManager(context));
+        list.setClipToPadding(false);
+        Ui.pad(list, 10, 8);
+        var listParams = new CoordinatorLayout.LayoutParams(Ui.MATCH, Ui.MATCH);
+        listParams.setBehavior(new AppBarLayout.ScrollingViewBehavior());
+        content.addView(list, listParams);
+        rows = new BoardRows(this);
+        list.setAdapter(rows);
+        new androidx.recyclerview.widget.ItemTouchHelper(new BoardGestures(rows, new BoardGestures.Actions() {
+            @Override public boolean enabled() { return !busy && !searching; }
+            @Override public boolean backlog() { return backlog; }
+            @Override public boolean canDrag() { return !backlog || query.isBlank(); }
+            @Override public boolean sameGroup(Task first, Task second) {
+                return !backlog || board.urgent(first) == board.urgent(second);
+            }
+            @Override public void move(Task task, Task target) {
+                actions.move(task, target, backlog ? null : day);
+            }
+            @Override public void swiped(Task task) { swipe(task); }
+        })).attachToRecyclerView(list);
+        list.addOnScrollListener(new RecyclerView.OnScrollListener() {
+            @Override public void onScrolled(RecyclerView view, int dx, int dy) {
+                if (dy <= 0 || !backlog || searching || pageSize >= matches.size()) return;
+                var layout = (LinearLayoutManager) list.getLayoutManager();
+                if (layout.findLastVisibleItemPosition() >= rows.getItemCount() - 6) {
+                    int start = pageSize;
+                    int revision = searchRevision;
+                    pageSize += Board.PAGE_SIZE;
+                    view.post(() -> {
+                        if (!backlog || revision != searchRevision || rows.getItemCount() != start) return;
+                        var page = new ArrayList<BoardRows.Row>();
+                        for (int i = start; i < Math.min(pageSize, matches.size()); i++)
+                            page.add(row(matches.get(i), true));
+                        rows.append(page);
+                    });
+                }
+            }
+        });
+        root.setFocusableInTouchMode(true);
+        root.requestFocus();
+        displayMode();
+    }
+
+    public View view() { return root; }
+
+    public void dispose() {
+        searchRevision++;
+        ui.removeCallbacksAndMessages(null);
+    }
+
+    public void busy(boolean value) {
+        busy = value;
+        root.setAlpha(value ? .76f : 1f);
+    }
+
+    public void board(Board value) {
+        board = value;
+        placeFilter.retainAll(value.locations);
+        updateSearch(false);
+    }
+
+    public void restoreRows() { render(); }
+
+    private void displayMode() {
+        heading.setText(backlog ? "Бэклог" : "ObsTrack");
+        var toolbar = (LinearLayout) heading.getParent();
+        var toggle = (android.widget.ImageButton) toolbar.getChildAt(1);
+        toggle.setImageResource(backlog ? R.drawable.ic_today : R.drawable.ic_list);
+        toggle.setContentDescription(backlog ? "Открыть план дня" : "Открыть бэклог");
+        dayBar.setVisibility(backlog ? View.GONE : View.VISIBLE);
+        filterBar.setVisibility(backlog ? View.VISIBLE : View.GONE);
+        if (backlog) filterBar.setExpanded(true, false);
+        dateLabel.setText(day.format(DATE));
+        list.scrollToPosition(0);
+        updateSearch(false);
+    }
+
+    private void showDay(LocalDate value) {
+        day = value;
+        displayMode();
+    }
+
+    private void choosePlaces() {
+        if (board == null || busy) return;
+        String[] places = board.locations.toArray(String[]::new);
+        boolean[] checked = new boolean[places.length];
+        for (int i = 0; i < places.length; i++) checked[i] = placeFilter.contains(places[i]);
+        var draft = new LinkedHashSet<>(placeFilter);
+        new AlertDialog.Builder(context).setTitle("Местоположения")
+                .setMultiChoiceItems(places, checked, (dialog, index, enabled) -> {
+                    if (enabled) draft.add(places[index]); else draft.remove(places[index]);
+                })
+                .setPositiveButton("Применить", (dialog, which) -> setPlaces(draft))
+                .setNeutralButton("Все", (dialog, which) -> setPlaces(Set.of()))
+                .setNegativeButton("Отмена", null).show();
+    }
+
+    private void setPlaces(Set<String> values) {
+        placeFilter.clear();
+        placeFilter.addAll(values);
+        pageSize = Board.PAGE_SIZE;
+        updateSearch(true);
+    }
+
+    private void updateSearch(boolean resetScroll) {
+        int revision = ++searchRevision;
+        if (board == null) return;
+        filters.setContentDescription(placeFilter.isEmpty() ? "Местоположения"
+                : "Местоположения: " + String.join(", ", placeFilter));
+        filters.setAlpha(placeFilter.isEmpty() ? .7f : 1f);
+        if (!backlog) {
+            searching = false;
+            render();
+            return;
+        }
+        searching = true;
+        Board snapshot = board;
+        String text = query;
+        Set<String> places = Set.copyOf(placeFilter);
+        ui.removeCallbacksAndMessages(null);
+        ui.postDelayed(() -> searchWorker.execute(() -> {
+            var result = snapshot.searchBacklog(text, places);
+            ui.post(() -> {
+                if (revision != searchRevision) return;
+                matches = result;
+                searching = false;
+                render();
+                if (resetScroll) list.scrollToPosition(0);
+            });
+        }), resetScroll ? 100 : 0);
+    }
+
+    private void render() {
+        if (board == null) return;
+        var items = new ArrayList<BoardRows.Row>();
+        if (backlog) {
+            for (int i = 0; i < Math.min(pageSize, matches.size()); i++) {
+                Task task = matches.get(i);
+                items.add(row(task, true));
+            }
+            if (items.isEmpty()) items.add(BoardRows.Row.message("Задач нет"));
+        } else {
+            for (Task task : board.planned(day)) items.add(row(task, false));
+            if (items.isEmpty()) items.add(BoardRows.Row.message("На этот день ничего не запланировано"));
+            var closed = board.closed(day);
+            if (!closed.isEmpty()) {
+                items.add(BoardRows.Row.heading("Завершено · " + closed.size(), closedExpanded));
+                if (closedExpanded) for (Task task : closed) items.add(row(task, false));
+            }
+        }
+        rows.replace(items);
+    }
+
+    private BoardRows.Row row(Task task, boolean withPlans) {
+        var hints = new ArrayList<String>();
+        if (!task.location().equals(Task.ANYWHERE)) hints.add(task.location());
+        boolean urgent = task.status() == Task.Status.OPEN && board.urgent(task);
+        if (urgent) {
+            long left = board.daysLeft(task);
+            hints.add(left == 0 ? "Срок сегодня" : left < 0 ? "Срок истёк" : "До срока: " + left + " дн.");
+        }
+        if (task.status() != Task.Status.OPEN) hints.add(task.status().label);
+        if (withPlans) {
+            var dates = board.upcoming(task.id());
+            if (!dates.isEmpty()) {
+                var format = DateTimeFormatter.ofPattern("dd.MM");
+                var names = dates.stream().limit(2)
+                        .map(date -> date.equals(LocalDate.now()) ? "сегодня" : date.format(format)).collect(toList());
+                hints.add("В плане: " + String.join(", ", names) + (dates.size() > 2 ? " +" + (dates.size() - 2) : ""));
+            }
+        }
+        return BoardRows.Row.task(task, String.join(" · ", hints), urgent, expanded.contains(task.id()));
+    }
+
+    @Override public void toggle(Task task) {
+        if (!expanded.remove(task.id())) expanded.add(task.id());
+        rows.expand(task.id(), expanded.contains(task.id()));
+    }
+
+    @Override public void edit(Task task) { if (!busy) actions.edit(task, null); }
+
+    @Override public void done(Task task) {
+        if (!busy) actions.status(task, task.status() == Task.Status.OPEN ? Task.Status.DONE : Task.Status.OPEN);
+    }
+
+    @Override public void statusMenu(Task task) {
+        if (busy) return;
+        if (task.status() != Task.Status.OPEN) {
+            Dialogs.menu(context, new String[]{"Не сделано"}, index -> actions.status(task, Task.Status.OPEN));
+        } else {
+            Dialogs.menu(context, new String[]{"Сделано", "Отменено"}, index ->
+                    actions.status(task, index == 0 ? Task.Status.DONE : Task.Status.CANCELLED));
+        }
+    }
+
+    @Override public void toggleClosed() {
+        closedExpanded = !closedExpanded;
+        render();
+    }
+
+    private void swipe(Task task) {
+        if (busy) return;
+        if (backlog) {
+            Dialogs.menu(context, new String[]{"Запланировать на сегодня", "Запланировать на другую дату", "В начало"},
+                    index -> {
+                        if (index == 0) actions.schedule(task, LocalDate.now(), true);
+                        if (index == 1) Dialogs.date(context, LocalDate.now(), date -> actions.schedule(task, date, true));
+                        if (index == 2) actions.move(task, null, null);
+                    });
+        } else {
+            Dialogs.menu(context, new String[]{"Сделано", "Отменено", "В начало", "Убрать из плана"}, index -> {
+                if (index == 0) actions.status(task, Task.Status.DONE);
+                if (index == 1) actions.status(task, Task.Status.CANCELLED);
+                if (index == 2) actions.move(task, null, day);
+                if (index == 3) actions.schedule(task, day, false);
+            });
+        }
+    }
+
+}

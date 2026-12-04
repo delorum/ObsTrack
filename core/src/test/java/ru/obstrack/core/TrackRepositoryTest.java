@@ -1,0 +1,200 @@
+package ru.obstrack.core;
+
+import org.junit.Before;
+import org.junit.Test;
+
+import java.io.IOException;
+import java.time.LocalDate;
+import java.time.OffsetDateTime;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+
+import static org.junit.Assert.*;
+
+public final class TrackRepositoryTest {
+    private static final OffsetDateTime NOW = OffsetDateTime.parse("2026-12-04T10:00+03:00");
+    private static final LocalDate TODAY = NOW.toLocalDate();
+    private MemoryVault vault;
+    private TrackRepository repo;
+
+    @Before public void initialize() throws Exception {
+        vault = new MemoryVault();
+        reopen();
+    }
+
+    @Test public void initialVaultContainsEditableTriggersButRejectsForeignFiles() throws Exception {
+        assertEquals(24, board().triggers.size());
+        vault.write("Tracker/чужая заметка.md", "Содержимое");
+        assertThrows(IOException.class, this::reopen);
+        assertEquals("Содержимое", vault.read("Tracker/чужая заметка.md"));
+    }
+
+    @Test public void changingNotesKeepsMarkdownBodyAndReciprocalLinks() throws Exception {
+        Task parent = create("Корпус");
+        Task child = create("Подзадача | [вики]");
+        Task related = create("Другая задача");
+        var comment = new Task.Comment(UUID.randomUUID(), NOW, "Комментарий\n<!-- obstrack:details -->", false);
+        var linked = parent.edit(parent.title(), "    Markdown code\n\n## Заголовок\n",
+                "Причина", null, null, parent.location(), List.of(comment),
+                Map.of(Task.Relation.CHILDREN, List.of(child.id()),
+                        Task.Relation.RELATED, List.of(related.id()), Task.Relation.DUPLICATES, List.of(child.id())));
+        repo.save(parent, linked, TODAY);
+        reopen();
+        assertEquals(linked, board().task(parent.id()));
+        assertEquals(List.of(parent.id()), board().task(child.id()).linked(Task.Relation.PARENTS));
+        assertEquals(List.of(parent.id()), board().task(child.id()).linked(Task.Relation.DUPLICATED_BY));
+        assertEquals(List.of(parent.id()), board().task(related.id()).linked(Task.Relation.RELATED));
+        Task renamed = linked.edit("Переименовано", linked.details(), linked.motivation(), null,
+                null, linked.location(), List.of(), Map.of(Task.Relation.CHILDREN, List.of(child.id())));
+        repo.save(linked, renamed, null);
+        assertTrue(vault.read(Paths.task(child)).contains("|Переименовано]]"));
+        assertTrue(vault.read(Paths.plan(TODAY)).contains("|Переименовано]]"));
+        reopen();
+        assertEquals(List.of(), board().task(related.id()).linked(Task.Relation.RELATED));
+        assertEquals(List.of(), board().task(child.id()).linked(Task.Relation.DUPLICATED_BY));
+        assertEquals(List.of(), board().task(parent.id()).comments());
+    }
+
+    @Test public void dayPlansStaySeparateAndCustomCloseMovesOnlyResult() throws Exception {
+        Task one = create("Первая");
+        Task two = create("Вторая");
+        var tomorrow = TODAY.plusDays(1);
+        repo.schedule(one.id(), TODAY, true);
+        repo.schedule(two.id(), TODAY, true);
+        repo.schedule(one.id(), tomorrow, true);
+        repo.move(two.id(), one.id(), TODAY);
+        assertEquals(List.of(two.id(), one.id()), ids(board().planned(TODAY)));
+        assertEquals(List.of(one.id()), ids(board().planned(tomorrow)));
+        assertEquals(List.of(), board().planned(TODAY.plusDays(2)));
+        repo.status(one.id(), Task.Status.DONE, tomorrow, NOW);
+        reopen();
+        var closed = board().task(one.id());
+        assertEquals(1, closed.comments().size());
+        assertTrue(closed.comments().get(0).statusChange());
+        assertEquals(List.of(), board().closed(TODAY));
+        assertEquals(List.of(one.id()), ids(board().closed(tomorrow)));
+        assertEquals(List.of(two.id()), ids(board().planned(TODAY)));
+        repo.status(one.id(), Task.Status.CANCELLED, TODAY, NOW.plusMinutes(1));
+        assertEquals(List.of(), board().closed(tomorrow));
+        assertEquals(List.of(one.id()), ids(board().closed(TODAY)));
+        repo.status(one.id(), Task.Status.OPEN, null, NOW.plusMinutes(2));
+        reopen();
+        assertEquals(List.of(), board().closed(TODAY));
+        assertEquals(List.of(two.id(), one.id()), ids(board().planned(TODAY)));
+        assertEquals(List.of(TODAY, tomorrow), board().upcoming(one.id()));
+    }
+
+    @Test public void backlogCombinesPrefixFuzzyPlaceDateAndUrgency() throws Exception {
+        Task fuzzy = create("Большой рюкзак");
+        Task prefix = create("Рюкзак синий");
+        Task urgent = create("Рюкзак новый", "Дача", TODAY.plusDays(7), null);
+        Task eightDays = create("Рюкзак через восемь дней", "Дача", TODAY.plusDays(8), null);
+        Task hidden = create("Рюкзак скрытый", "Дача", null, TODAY);
+        Task after = create("Рюкзак доступный", "Дача", null, TODAY.minusDays(1));
+        assertEquals(List.of(urgent.id(), after.id(), eightDays.id(), prefix.id(), fuzzy.id()),
+                ids(board().searchBacklog("рюкзак", Set.of())));
+        assertEquals(List.of(urgent.id(), after.id(), eightDays.id()), ids(board().searchBacklog("рюкзак", Set.of("Дача"))));
+        assertFalse(board().urgent(eightDays));
+        assertFalse(ids(board().searchBacklog("", Set.of())).contains(hidden.id()));
+        repo.move(prefix.id(), null, null);
+        assertEquals(prefix.id(), board().searchBacklog("", Set.of()).get(1).id());
+    }
+
+    @Test public void expiresAfterDeadlineAndProducesOnlyOneOpenTaskPerTrigger() throws Exception {
+        var meter = board().triggers.stream().filter(t -> t.title().contains("счетчиков в квартире")).findFirst().orElseThrow();
+        assertEquals(0, byTrigger(meter.id()).size());
+        var dec15 = NOW.withDayOfMonth(15);
+        repo.refresh(dec15);
+        Task first = byTrigger(meter.id()).get(0);
+        assertEquals(TODAY.withDayOfMonth(19), first.due());
+        repo.refresh(dec15.plusDays(4));
+        assertEquals(first.id(), byTrigger(meter.id()).get(0).id());
+        var changes = repo.refresh(dec15.plusDays(5));
+        assertEquals(2, changes.cancelled());
+        assertEquals(Task.Status.CANCELLED, board().task(first.id()).status());
+        repo.refresh(dec15.plusMonths(1));
+        Task next = byTrigger(meter.id()).get(0);
+        assertNotEquals(first.id(), next.id());
+        assertThrows(IOException.class, () -> repo.status(first.id(), Task.Status.OPEN, null, NOW));
+        repo.refresh(dec15.plusMonths(1));
+        assertEquals(List.of(next.id()), ids(byTrigger(meter.id())));
+    }
+
+    @Test public void afterDoneUsesActualCompletionAndCalendarClampsShortMonths() throws Exception {
+        var setup = new Trigger(UUID.randomUUID(), "Интервал", "Любое", Trigger.Mode.AFTER_DONE,
+                Trigger.Unit.DAYS, 7, TODAY, null);
+        assertEquals(TODAY, setup.nextSlot(TODAY, List.of()));
+        Task done = Task.create(UUID.randomUUID(), "Интервал", "Любое", NOW, null, setup.id())
+                .changeStatus(Task.Status.DONE, TODAY.plusDays(2), NOW.plusDays(2));
+        assertNull(setup.nextSlot(TODAY.plusDays(8), List.of(done)));
+        assertEquals(TODAY.plusDays(9), setup.nextSlot(TODAY.plusDays(9), List.of(done)));
+        var annual = new Trigger(UUID.randomUUID(), "Год", "Любое", Trigger.Mode.CALENDAR,
+                Trigger.Unit.YEARS, 1, LocalDate.parse("2024-02-29"), null);
+        assertEquals(LocalDate.parse("2025-02-28"), annual.nextSlot(LocalDate.parse("2025-02-28"), List.of()));
+    }
+
+    @Test public void failedBatchRecoversTruncatedWriteWithoutDuplicateEntries() throws Exception {
+        Task task = create("Проверить");
+        vault.failing = Paths.results(TODAY);
+        assertThrows(IOException.class, () -> repo.status(task.id(), Task.Status.DONE, TODAY, NOW));
+        assertNotNull(vault.payload);
+        vault.failing = null;
+        reopen();
+        assertNull(vault.payload);
+        assertEquals(List.of(task.id()), ids(board().closed(TODAY)));
+        assertEquals(1, board().task(task.id()).comments().size());
+        reopen();
+        assertEquals(List.of(task.id()), ids(board().closed(TODAY)));
+    }
+
+    @Test public void journalRecoversInitializationAndBlocksExternalConflict() throws Exception {
+        vault = new MemoryVault();
+        vault.failing = Paths.SCHEMA;
+        assertThrows(IOException.class, this::reopen);
+        vault.failing = null;
+        reopen();
+        Task task = create("Старая");
+        vault.failing = Paths.results(TODAY);
+        assertThrows(IOException.class, () -> repo.status(task.id(), Task.Status.DONE, TODAY, NOW));
+        vault.failing = null;
+        vault.write(Paths.results(TODAY), "Внешнее изменение");
+        assertThrows(IOException.class, this::reopen);
+        assertEquals("Внешнее изменение", vault.read(Paths.results(TODAY)));
+    }
+
+    @Test public void reorderWritesOnlyIndexAndRemovedLocationFallsBackToAnywhere() throws Exception {
+        Task first = create("Первый", "Дача", null, null);
+        create("Второй");
+        vault.written.clear();
+        repo.move(first.id(), null, null);
+        assertEquals(List.of(Paths.BACKLOG), vault.written);
+        repo.locations(List.of("Любое", "Работа"));
+        reopen();
+        assertEquals("Любое", board().task(first.id()).location());
+        assertTrue(board().triggers.stream().noneMatch(trigger -> trigger.location().equals("Дача")));
+    }
+
+    private void reopen() throws Exception {
+        repo = new TrackRepository(vault, vault);
+        repo.open(NOW);
+    }
+
+    private Board board() { return repo.board(TODAY); }
+
+    private Task create(String title) throws Exception { return create(title, "Любое", null, null); }
+
+    private Task create(String title, String place, LocalDate due, LocalDate after) throws Exception {
+        Task base = Task.create(UUID.randomUUID(), title, place, NOW, due, null);
+        Task task = base.edit(title, "", "", due, after, place, List.of(), Map.of());
+        repo.save(null, task, null);
+        return task;
+    }
+
+    private List<Task> byTrigger(UUID id) {
+        return board().searchBacklog("", Set.of()).stream().filter(task -> id.equals(task.trigger())).toList();
+    }
+
+    private static List<UUID> ids(List<Task> tasks) { return tasks.stream().map(Task::id).toList(); }
+}

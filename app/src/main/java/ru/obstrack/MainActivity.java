@@ -1,0 +1,268 @@
+package ru.obstrack;
+
+import android.content.Intent;
+import android.net.Uri;
+import android.os.Bundle;
+import android.provider.DocumentsContract;
+import android.view.View;
+import android.widget.FrameLayout;
+import android.widget.Toast;
+
+import androidx.activity.OnBackPressedCallback;
+import androidx.activity.result.contract.ActivityResultContracts;
+import androidx.appcompat.app.AlertDialog;
+import androidx.appcompat.app.AppCompatActivity;
+import androidx.core.view.ViewCompat;
+import androidx.core.view.WindowInsetsCompat;
+
+import java.time.LocalDate;
+import java.time.OffsetDateTime;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+import ru.obstrack.core.Board;
+import ru.obstrack.core.Task;
+import ru.obstrack.core.TrackRepository;
+import ru.obstrack.core.Trigger;
+import ru.obstrack.storage.RecoveryBuffer;
+import ru.obstrack.storage.SafStorage;
+import ru.obstrack.ui.BoardScreen;
+import ru.obstrack.ui.Settings;
+import ru.obstrack.ui.TaskEditor;
+import ru.obstrack.ui.TriggerEditor;
+
+public final class MainActivity extends AppCompatActivity implements BoardScreen.Actions {
+    private static final String VAULT = "vault_tree";
+    private enum Page { BOARD, SETTINGS, TASK, TRIGGER }
+    private final ExecutorService io = Executors.newSingleThreadExecutor();
+    private final ExecutorService search = Executors.newSingleThreadExecutor();
+    private FrameLayout shell;
+    private View loading;
+    private BoardScreen screen;
+    private Board board;
+    private Uri vault;
+    private volatile TrackRepository repository;
+    private Page page = Page.SETTINGS;
+    private boolean busy;
+    private LocalDate processedDate;
+
+    private final androidx.activity.result.ActivityResultLauncher<Uri> picker =
+            registerForActivityResult(new ActivityResultContracts.OpenDocumentTree(), selected -> {
+                if (selected == null) return;
+                try {
+                    getContentResolver().takePersistableUriPermission(selected,
+                            Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+                    load(selected);
+                } catch (RuntimeException error) {
+                    showError(error);
+                }
+            });
+
+    @Override public void onCreate(Bundle state) {
+        super.onCreate(state);
+        shell = new FrameLayout(this);
+        shell.setBackgroundColor(0xff1e232a);
+        ViewCompat.setOnApplyWindowInsetsListener(shell, (view, insets) -> {
+            var bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() | WindowInsetsCompat.Type.displayCutout());
+            var ime = insets.getInsets(WindowInsetsCompat.Type.ime());
+            view.setPadding(bars.left, bars.top, bars.right, Math.max(bars.bottom, ime.bottom));
+            return insets;
+        });
+        setContentView(shell);
+        screen = new BoardScreen(this, this, search);
+        getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
+            @Override public void handleOnBackPressed() {
+                if (busy) return;
+                switch (page) {
+                    case TASK -> showBoard();
+                    case TRIGGER -> settings();
+                    case SETTINGS -> { if (board != null) showBoard(); else finish(); }
+                    case BOARD -> finish();
+                }
+            }
+        });
+        String previous = getPreferences(MODE_PRIVATE).getString(VAULT, null);
+        settings();
+        if (previous != null) load(Uri.parse(previous));
+    }
+
+    @Override protected void onResume() {
+        super.onResume();
+        if (board != null && page == Page.BOARD && !LocalDate.now().equals(processedDate)) refresh();
+    }
+
+    @Override protected void onDestroy() {
+        screen.dispose();
+        io.shutdown();
+        search.shutdownNow();
+        super.onDestroy();
+    }
+
+    @Override public void settings() {
+        if (busy) return;
+        String folder = vault == null ? null : DocumentsContract.getTreeDocumentId(vault);
+        show(Page.SETTINGS, Settings.create(this, folder, board, this::showBoard,
+                () -> picker.launch(vault),
+                values -> mutate(repo -> repo.locations(values), this::settings), this::editTrigger));
+    }
+
+    @Override public void refresh() {
+        if (!busy && vault != null) load(vault);
+    }
+
+    private void load(Uri selected) {
+        if (busy) return;
+        boolean sameVault = selected.equals(vault);
+        setBusy(true);
+        var now = OffsetDateTime.now();
+        io.execute(() -> {
+            try {
+                var store = new SafStorage(getContentResolver(), selected);
+                var next = new TrackRepository(store, new RecoveryBuffer(getFilesDir(), selected.toString()));
+                next.open(now);
+                var changes = next.refresh(now);
+                var snapshot = next.board(now.toLocalDate());
+                runOnUiThread(() -> {
+                    if (isDestroyed()) return;
+                    repository = next;
+                    vault = selected;
+                    getPreferences(MODE_PRIVATE).edit().putString(VAULT, selected.toString()).apply();
+                    processedDate = now.toLocalDate();
+                    if (!sameVault) {
+                        screen.dispose();
+                        screen = new BoardScreen(this, this, search);
+                    }
+                    setBusy(false);
+                    publish(snapshot);
+                    showBoard();
+                    notifyRefresh(changes);
+                });
+            } catch (Exception error) {
+                runOnUiThread(() -> {
+                    if (isDestroyed()) return;
+                    setBusy(false);
+                    if (sameVault || board == null) {
+                        vault = selected;
+                        repository = null;
+                        board = null;
+                        settings();
+                    }
+                    showError(error);
+                });
+            }
+        });
+    }
+
+    @Override public void edit(Task task, LocalDate planned) {
+        if (busy || board == null) return;
+        var editor = new TaskEditor(this, board, task, this::showBoard,
+                (original, updated) -> mutate(repo -> repo.save(original, updated, planned), this::showBoard));
+        show(Page.TASK, editor.view());
+    }
+
+    private void editTrigger(Trigger trigger) {
+        if (busy || board == null) return;
+        var editor = new TriggerEditor(this, trigger, board.locations, this::settings,
+                value -> mutate(repo -> repo.saveTrigger(value), this::settings),
+                id -> mutate(repo -> repo.deleteTrigger(id), this::settings));
+        show(Page.TRIGGER, editor.view());
+    }
+
+    @Override public void status(Task task, Task.Status status) {
+        var now = OffsetDateTime.now();
+        mutate(repo -> repo.status(task.id(), status, now.toLocalDate(), now), null);
+    }
+
+    @Override public void schedule(Task task, LocalDate date, boolean add) {
+        mutate(repo -> repo.schedule(task.id(), date, add), () ->
+                Toast.makeText(this, add ? "В плане на " + date : "Убрано из плана", Toast.LENGTH_SHORT).show());
+    }
+
+    @Override public void move(Task task, Task target, LocalDate date) {
+        mutate(repo -> repo.move(task.id(), target == null ? null : target.id(), date), null);
+    }
+
+    private interface Edit { void run(TrackRepository repo) throws Exception; }
+
+    private void mutate(Edit edit, Runnable complete) {
+        if (busy || repository == null) return;
+        setBusy(true);
+        var repo = repository;
+        io.execute(() -> {
+            try {
+                edit.run(repo);
+                var snapshot = repo.board(LocalDate.now());
+                runOnUiThread(() -> {
+                    if (isDestroyed()) return;
+                    setBusy(false);
+                    publish(snapshot);
+                    if (complete != null) complete.run();
+                });
+            } catch (Exception error) {
+                runOnUiThread(() -> {
+                    if (isDestroyed()) return;
+                    setBusy(false);
+                    screen.restoreRows();
+                    showError(error);
+                });
+            }
+        });
+    }
+
+    private void showBoard() {
+        if (busy) return;
+        if (board == null) {
+            settings();
+            return;
+        }
+        show(Page.BOARD, screen.view());
+    }
+
+    private void show(Page next, View view) {
+        page = next;
+        if (view.getParent() == shell) return;
+        shell.removeAllViews();
+        shell.addView(view, new FrameLayout.LayoutParams(-1, -1));
+        ViewCompat.requestApplyInsets(shell);
+    }
+
+    private void setBusy(boolean value) {
+        busy = value;
+        screen.busy(value);
+        if (value) {
+            var overlay = new FrameLayout(this);
+            overlay.setClickable(true);
+            overlay.setBackgroundColor(0x331e232a);
+            var indicator = new android.widget.ProgressBar(this);
+            indicator.setContentDescription("Загрузка");
+            int size = Math.round(getResources().getDisplayMetrics().density * 32);
+            overlay.addView(indicator, new FrameLayout.LayoutParams(size, size, android.view.Gravity.CENTER));
+            loading = overlay;
+            shell.addView(overlay, new FrameLayout.LayoutParams(-1, -1));
+        } else if (loading != null) {
+            shell.removeView(loading);
+            loading = null;
+        }
+    }
+
+    private void publish(Board snapshot) {
+        board = snapshot;
+        screen.board(snapshot);
+    }
+
+    private void notifyRefresh(TrackRepository.Refresh changes) {
+        if (changes.cancelled() == 0 && changes.added() == 0) return;
+        String message = changes.cancelled() == 0 ? "" : "Отменено по сроку: " + changes.cancelled();
+        if (changes.added() > 0) message += (message.isEmpty() ? "" : " · ") + "Добавлено: " + changes.added();
+        Toast.makeText(this, message, Toast.LENGTH_SHORT).show();
+    }
+
+    private void showError(Throwable error) {
+        android.util.Log.e("ObsTrack", "Не удалось выполнить операцию", error);
+        var dialog = new AlertDialog.Builder(this).setTitle("ObsTrack")
+                .setMessage(error.getMessage() == null ? error.getClass().getSimpleName() : error.getMessage())
+                .setPositiveButton("ОК", null);
+        if (vault != null) dialog.setNeutralButton("Обновить", (d, button) -> refresh());
+        dialog.show();
+    }
+}
