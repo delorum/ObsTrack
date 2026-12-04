@@ -37,6 +37,7 @@ final class CalendarDialog {
     private static final Locale RU = Locale.forLanguageTag("ru");
     private static final DateTimeFormatter MONTH = DateTimeFormatter.ofPattern("LLLL yyyy", RU);
     private static final DateTimeFormatter DATE = DateTimeFormatter.ofPattern("d MMMM uuuu", RU);
+    private static final String COUNTER_SEPARATOR = " · ";
     private static final int SOLVED = 0xffa7cd65;
     private static final List<String> WEEKDAYS = List.of("пн", "вт", "ср", "чт", "пт", "сб", "вс");
 
@@ -113,9 +114,9 @@ final class CalendarDialog {
             var legend = Ui.label(context, "", 12);
             var legendText = new SpannableStringBuilder();
             appendColor(legendText, "Запланировано", Ui.ACCENT);
-            legendText.append("   ·   ");
+            legendText.append(COUNTER_SEPARATOR);
             appendColor(legendText, "Решено", SOLVED);
-            legendText.append(" / ");
+            legendText.append(COUNTER_SEPARATOR);
             appendColor(legendText, "Прочие", Ui.RED);
             legend.setText(legendText);
             legend.setGravity(Gravity.CENTER);
@@ -172,28 +173,28 @@ final class CalendarDialog {
     }
 
     private void bindDate(TextView cell, LocalDate date, boolean current) {
-        String description = date.format(DATE) + (current ? " · Сегодня" : "");
+        var description = new StringBuilder(date.format(DATE));
+        if (current) description.append(" · Сегодня");
         var text = new SpannableStringBuilder(Integer.toString(date.getDayOfMonth()));
         if (board != null) {
             var counts = board.dayCounts(date);
             int start = text.length();
-            if (counts.planned() > 0) {
-                text.append('\n');
-                appendColor(text, Integer.toString(counts.planned()), Ui.ACCENT);
-                description += " · Запланировано: " + counts.planned();
-            }
-            if (counts.solved() + counts.otherClosed() > 0) {
-                text.append(counts.planned() > 0 ? " · " : "\n");
-                appendColor(text, Integer.toString(counts.solved()), SOLVED);
-                text.append('/');
-                appendColor(text, Integer.toString(counts.otherClosed()), Ui.RED);
-                description += " · Решено: " + counts.solved() + ", прочие завершённые: " + counts.otherClosed();
-            }
+            appendCounter(text, description, start, counts.planned(), "Запланировано", Ui.ACCENT);
+            appendCounter(text, description, start, counts.solved(), "Решено", SOLVED);
+            appendCounter(text, description, start, counts.otherClosed(), "Прочие завершённые", Ui.RED);
             if (text.length() > start) text.setSpan(new RelativeSizeSpan(.65f), start, text.length(),
                     Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
         }
         cell.setText(text);
-        cell.setContentDescription(description);
+        cell.setContentDescription(description.toString());
+    }
+
+    private static void appendCounter(SpannableStringBuilder text, StringBuilder description, int start,
+                                      int count, String label, int color) {
+        if (count == 0) return;
+        text.append(text.length() == start ? "\n" : COUNTER_SEPARATOR);
+        appendColor(text, Integer.toString(count), color);
+        description.append(COUNTER_SEPARATOR).append(label).append(": ").append(count);
     }
 
     private static void appendColor(SpannableStringBuilder text, String value, int color) {
