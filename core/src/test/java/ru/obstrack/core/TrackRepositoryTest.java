@@ -265,7 +265,7 @@ public final class TrackRepositoryTest {
         assertEquals(List.of(future.id(), morning.id()),
                 ids(board().searchBacklog("План", Set.of("Дача"), true)));
         assertEquals(List.of(old.id()), ids(board().searchBacklog("План", Set.of("Дача"), false)));
-        assertEquals(new Board.DayCounts(2, 0, 0), board().dayCounts(tomorrow));
+        assertEquals(new Board.DayCounts(2, 0, 0), board().dayCounts(tomorrow, TODAY));
 
         assertThrows(IOException.class, () -> repo.save(future, future, yesterday, NOW));
         assertThrows(IOException.class, () -> repo.schedule(future.id(), yesterday, true, TODAY));
@@ -276,10 +276,32 @@ public final class TrackRepositoryTest {
         repo.status(old.id(), Task.Status.CANCELLED, yesterday, NOW);
         repo.status(elsewhere.id(), Task.Status.DUPLICATE, yesterday, NOW);
         reopen();
-        assertEquals(new Board.DayCounts(0, 1, 2), board().dayCounts(yesterday));
-        assertEquals(new Board.DayCounts(0, 0, 0), board().dayCounts(tomorrow));
-        assertEquals(new Board.DayCounts(1, 0, 0), board().dayCounts(TODAY));
+        assertEquals(new Board.DayCounts(0, 1, 2), board().dayCounts(yesterday, TODAY));
+        assertEquals(new Board.DayCounts(0, 0, 0), board().dayCounts(tomorrow, TODAY));
+        assertEquals(new Board.DayCounts(1, 0, 0), board().dayCounts(TODAY, TODAY));
         assertEquals(List.of(morning.id()), ids(board().searchBacklog("", Set.of(), true)));
+    }
+
+    @Test public void whenDayBecomesHistoricalOnlySolvedTasksAppearWithoutReloading() throws Exception {
+        Task planned = create("Не выполнена");
+        Task solved = create("Выполнена");
+        Task cancelled = create("Отменена");
+        Task duplicate = create("Дубликат");
+        repo.schedule(planned.id(), TODAY, true, TODAY);
+        repo.status(solved.id(), Task.Status.DONE, TODAY, NOW);
+        repo.status(cancelled.id(), Task.Status.CANCELLED, TODAY, NOW);
+        repo.status(duplicate.id(), Task.Status.DUPLICATE, TODAY, NOW);
+        Board snapshot = board();
+
+        var current = snapshot.dayView(TODAY, TODAY);
+        assertEquals(List.of(planned.id()), ids(current.planned()));
+        assertEquals(3, current.finished().size());
+
+        var past = snapshot.dayView(TODAY, TODAY.plusDays(1));
+        assertTrue(past.past());
+        assertTrue(past.planned().isEmpty());
+        assertEquals(List.of(solved.id()), ids(past.finished()));
+        assertEquals(new Board.DayCounts(0, 1, 2), snapshot.dayCounts(TODAY, TODAY.plusDays(1)));
     }
 
     @Test public void calendarTodayIncludesOpenPlansAndBothClosedCounts() throws Exception {
@@ -291,7 +313,7 @@ public final class TrackRepositoryTest {
         repo.status(solved.id(), Task.Status.DONE, TODAY, NOW);
         repo.status(cancelled.id(), Task.Status.CANCELLED, TODAY, NOW);
         reopen();
-        assertEquals(new Board.DayCounts(1, 1, 1), board().dayCounts(TODAY));
+        assertEquals(new Board.DayCounts(1, 1, 1), board().dayCounts(TODAY, TODAY));
     }
 
     @Test public void linkSearchFindsClosedExactMatchesAheadOfOpenPrefixes() throws Exception {

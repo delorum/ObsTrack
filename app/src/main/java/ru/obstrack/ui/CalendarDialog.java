@@ -184,7 +184,7 @@ final class CalendarDialog {
         if (current) description.append(" · Сегодня");
         var text = new SpannableStringBuilder(Integer.toString(date.getDayOfMonth()));
         if (board != null) {
-            var counts = board.dayCounts(date);
+            var counts = board.dayCounts(date, today);
             int start = text.length();
             appendCounter(text, description, start, counts.planned(), "Запланировано", Ui.ACCENT);
             appendCounter(text, description, start, counts.solved(), "Решено", SOLVED);

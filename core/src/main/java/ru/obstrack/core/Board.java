@@ -59,15 +59,24 @@ public final class Board {
         return results.getOrDefault(date, List.of()).stream().map(tasks::get).collect(toList());
     }
 
+    public record DayView(boolean past, List<Task> planned, List<Task> finished) {}
+
+    public DayView dayView(LocalDate date, LocalDate currentDate) {
+        boolean past = date.isBefore(currentDate);
+        var finished = closed(date);
+        if (past) finished = finished.stream().filter(task -> task.status() == Task.Status.DONE).collect(toList());
+        return new DayView(past, past ? List.of() : planned(date), finished);
+    }
+
     public record DayCounts(int planned, int solved, int otherClosed) {}
 
-    public DayCounts dayCounts(LocalDate date) {
+    public DayCounts dayCounts(LocalDate date, LocalDate currentDate) {
         int open = 0;
-        if (!date.isBefore(today)) {
+        if (!date.isBefore(currentDate)) {
             for (UUID id : plans.getOrDefault(date, List.of()))
                 if (tasks.get(id).status() == Task.Status.OPEN) open++;
         }
-        if (date.isAfter(today)) return new DayCounts(open, 0, 0);
+        if (date.isAfter(currentDate)) return new DayCounts(open, 0, 0);
         var closed = results.getOrDefault(date, List.of());
         int solved = 0;
         for (UUID id : closed) if (tasks.get(id).status() == Task.Status.DONE) solved++;
