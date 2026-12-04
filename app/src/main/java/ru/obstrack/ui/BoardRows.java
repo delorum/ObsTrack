@@ -23,6 +23,7 @@ final class BoardRows extends RecyclerView.Adapter<BoardRows.Holder> {
     interface Actions {
         void toggle(Task task);
         void edit(Task task);
+        boolean startDrag(RecyclerView.ViewHolder holder);
         void done(Task task);
         void statusMenu(Task task);
         void toggleClosed();
@@ -132,6 +133,7 @@ final class BoardRows extends RecyclerView.Adapter<BoardRows.Holder> {
             hint = Ui.label(context, "", 12);
             text.addView(hint);
             text.setOnClickListener(v -> actions.edit(row.task));
+            text.setOnLongClickListener(v -> actions.startDrag(this));
             Ui.add(main, text, 0, Ui.WRAP, 1);
             done = Ui.icon(context, R.drawable.ic_complete, "Сделано", () -> actions.done(row.task));
             done.setOnLongClickListener(v -> {

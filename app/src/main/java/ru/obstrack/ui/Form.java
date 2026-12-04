@@ -58,7 +58,7 @@ final class Form {
 
     static <T> void select(Context context, List<T> choices, T selected, Consumer<T> set) {
         String[] labels = choices.stream().map(Object::toString).toArray(String[]::new);
-        new AlertDialog.Builder(context).setSingleChoiceItems(labels, choices.indexOf(selected),
+        new AlertDialog.Builder(context).setSingleChoiceItems(labels, selected == null ? -1 : choices.indexOf(selected),
                 (dialog, index) -> {
                     set.accept(choices.get(index));
                     dialog.dismiss();

@@ -12,6 +12,7 @@ import android.widget.TextView;
 
 import androidx.appcompat.app.AlertDialog;
 import androidx.coordinatorlayout.widget.CoordinatorLayout;
+import androidx.recyclerview.widget.ItemTouchHelper;
 import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 
@@ -54,6 +55,7 @@ public final class BoardScreen implements BoardRows.Actions {
     private final AppBarLayout filterBar;
     private final RecyclerView list;
     private final BoardRows rows;
+    private final ItemTouchHelper gestures;
     private final Set<String> placeFilter = new LinkedHashSet<>();
     private final Set<UUID> expanded = new LinkedHashSet<>();
     private final android.widget.ImageButton filters;
@@ -134,11 +136,10 @@ public final class BoardScreen implements BoardRows.Actions {
         list.setClipToPadding(false);
         Ui.pad(list, 10, 8);
         var listParams = new CoordinatorLayout.LayoutParams(Ui.MATCH, Ui.MATCH);
-        listParams.setBehavior(new AppBarLayout.ScrollingViewBehavior());
         content.addView(list, listParams);
         rows = new BoardRows(this);
         list.setAdapter(rows);
-        new androidx.recyclerview.widget.ItemTouchHelper(new BoardGestures(rows, new BoardGestures.Actions() {
+        gestures = new ItemTouchHelper(new BoardGestures(rows, new BoardGestures.Actions() {
             @Override public boolean enabled() { return !busy && !searching; }
             @Override public boolean backlog() { return backlog; }
             @Override public boolean canDrag() { return !backlog || query.isBlank(); }
@@ -149,7 +150,8 @@ public final class BoardScreen implements BoardRows.Actions {
                 actions.move(task, target, backlog ? null : day);
             }
             @Override public void swiped(Task task) { swipe(task); }
-        })).attachToRecyclerView(list);
+        }));
+        gestures.attachToRecyclerView(list);
         list.addOnScrollListener(new RecyclerView.OnScrollListener() {
             @Override public void onScrolled(RecyclerView view, int dx, int dy) {
                 if (dy <= 0 || !backlog || searching || pageSize >= matches.size()) return;
@@ -201,6 +203,11 @@ public final class BoardScreen implements BoardRows.Actions {
         toggle.setContentDescription(backlog ? "Открыть план дня" : "Открыть бэклог");
         dayBar.setVisibility(backlog ? View.GONE : View.VISIBLE);
         filterBar.setVisibility(backlog ? View.VISIBLE : View.GONE);
+        var params = (CoordinatorLayout.LayoutParams) list.getLayoutParams();
+        if (backlog != (params.getBehavior() != null)) {
+            params.setBehavior(backlog ? new AppBarLayout.ScrollingViewBehavior() : null);
+            list.setLayoutParams(params);
+        }
         if (backlog) filterBar.setExpanded(true, false);
         dateLabel.setText(day.format(DATE));
         list.scrollToPosition(0);
@@ -310,6 +317,14 @@ public final class BoardScreen implements BoardRows.Actions {
     }
 
     @Override public void edit(Task task) { if (!busy) actions.edit(task, null); }
+
+    @Override public boolean startDrag(RecyclerView.ViewHolder holder) {
+        Task task = rows.taskAt(holder.getAdapterPosition());
+        if (busy || searching || (backlog && !query.isBlank())
+                || task == null || task.status() != Task.Status.OPEN) return false;
+        gestures.startDrag(holder);
+        return true;
+    }
 
     @Override public void done(Task task) {
         if (!busy) actions.status(task, task.status() == Task.Status.OPEN ? Task.Status.DONE : Task.Status.OPEN);

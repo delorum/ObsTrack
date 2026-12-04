@@ -29,6 +29,7 @@ public record Task(UUID id, String title, String details, String motivation, Sta
         public final String label;
         public final String key;
         Relation(String label, String key) { this.label = label; this.key = key; }
+        @Override public String toString() { return label; }
         public Relation reverse() {
             return switch (this) {
                 case PARENTS -> CHILDREN;

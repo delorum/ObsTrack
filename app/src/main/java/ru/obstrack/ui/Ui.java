@@ -106,7 +106,7 @@ final class Ui {
         input.setSingleLine(!multiple);
         if (multiple) input.setMinLines(2);
         input.setTextColor(TEXT);
-        frame.addView(input, new ViewGroup.LayoutParams(MATCH, WRAP));
+        frame.addView(input, new LinearLayout.LayoutParams(MATCH, WRAP));
         pad(input, 12, 12);
         input.setText(initial);
         return new Field(frame, input);
