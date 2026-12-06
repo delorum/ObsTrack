@@ -115,6 +115,7 @@ final class Markdown {
         meta.put("interval", trigger.interval());
         put(meta, "start", trigger.start());
         if (trigger.deadlineDays() != null) meta.put("deadline_days", trigger.deadlineDays());
+        if (trigger.afterDays() != null) meta.put("after_days", trigger.afterDays());
         var body = new StringBuilder();
         if (!trigger.details().isEmpty() || !trigger.motivation().isEmpty()) {
             section(body, DETAILS, "Подробности", trigger.details());
@@ -136,7 +137,8 @@ final class Markdown {
         return new Trigger(id, doc.required("title"), doc.required("location"),
                 Trigger.Mode.valueOf(doc.required("mode")), Trigger.Unit.valueOf(doc.required("unit")),
                 Integer.parseInt(doc.required("interval")), LocalDate.parse(doc.required("start")),
-                doc.optional("deadline_days", Integer::parseInt), details, motivation);
+                doc.optional("deadline_days", Integer::parseInt), doc.optional("after_days", Integer::parseInt),
+                details, motivation);
     }
 
     static String index(String heading, List<UUID> ids, Function<UUID, String> title) {

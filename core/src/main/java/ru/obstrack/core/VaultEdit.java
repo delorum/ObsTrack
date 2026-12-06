@@ -111,7 +111,7 @@ final class VaultEdit {
             if (!locations.contains(trigger.location()))
                 trigger(trigger.id(), new Trigger(trigger.id(), trigger.title(), Task.ANYWHERE, trigger.mode(),
                         trigger.unit(), trigger.interval(), trigger.start(), trigger.deadlineDays(),
-                        trigger.details(), trigger.motivation()));
+                        trigger.afterDays(), trigger.details(), trigger.motivation()));
     }
 
     void trigger(UUID id, Trigger value) { triggers.put(id, value); }

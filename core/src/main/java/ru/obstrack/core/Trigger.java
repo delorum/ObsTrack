@@ -6,7 +6,7 @@ import java.time.temporal.ChronoUnit;
 import java.util.UUID;
 
 public record Trigger(UUID id, String title, String location, Mode mode, Unit unit, int interval,
-                      LocalDate start, Integer deadlineDays, String details, String motivation) {
+                      LocalDate start, Integer deadlineDays, Integer afterDays, String details, String motivation) {
     public enum Mode {
         CALENDAR("По календарю"), AFTER_DONE("После выполнения");
         private final String label;
@@ -26,7 +26,12 @@ public record Trigger(UUID id, String title, String location, Mode mode, Unit un
 
     public Trigger(UUID id, String title, String location, Mode mode, Unit unit, int interval,
                    LocalDate start, Integer deadlineDays) {
-        this(id, title, location, mode, unit, interval, start, deadlineDays, "", "");
+        this(id, title, location, mode, unit, interval, start, deadlineDays, null, "", "");
+    }
+
+    public Trigger(UUID id, String title, String location, Mode mode, Unit unit, int interval,
+                   LocalDate start, Integer deadlineDays, String details, String motivation) {
+        this(id, title, location, mode, unit, interval, start, deadlineDays, null, details, motivation);
     }
 
     public Trigger {
@@ -35,6 +40,8 @@ public record Trigger(UUID id, String title, String location, Mode mode, Unit un
             throw new IllegalArgumentException("Введите название триггера в одну строку");
         if (interval < 1 || (deadlineDays != null && deadlineDays < 0))
             throw new IllegalArgumentException("Интервал должен быть положительным, срок — от нуля");
+        if (afterDays != null && afterDays < 0)
+            throw new IllegalArgumentException("Введите для «Сделать после» число от нуля");
     }
 
     LocalDate nextSlot(LocalDate today, boolean hasOpen, LocalDate lastDone) {

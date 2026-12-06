@@ -20,6 +20,7 @@ public final class TriggerEditor {
     private final Ui.Field title;
     private final Ui.Field interval;
     private final Ui.Field deadline;
+    private final Ui.Field after;
     private final Ui.Field details;
     private final Ui.Field motivation;
     private final UUID id;
@@ -75,6 +76,10 @@ public final class TriggerEditor {
         deadline = form.field("Срок выполнения в днях", trigger == null || trigger.deadlineDays() == null
                 ? "" : trigger.deadlineDays().toString(), false);
         deadline.input().setInputType(InputType.TYPE_CLASS_NUMBER);
+        after = form.field("Сделать после, дней", trigger == null || trigger.afterDays() == null
+                ? "" : trigger.afterDays().toString(), false);
+        after.input().setInputType(InputType.TYPE_CLASS_NUMBER);
+        after.layout().setHelperText("От даты создания. 0 — показать в бэклоге завтра.");
         details = form.field("Детали реализации", trigger == null ? "" : trigger.details(), true);
         motivation = form.field("Зачем делать", trigger == null ? "" : trigger.motivation(), true);
     }
@@ -85,12 +90,13 @@ public final class TriggerEditor {
         try {
             int amount = Integer.parseInt(interval.text().strip());
             Integer due = deadline.text().isBlank() ? null : Integer.valueOf(deadline.text().strip());
-            var trigger = new Trigger(id, title.text(), location, mode, unit, amount, start, due,
+            Integer afterDays = after.text().isBlank() ? null : Integer.valueOf(after.text().strip());
+            var trigger = new Trigger(id, title.text(), location, mode, unit, amount, start, due, afterDays,
                     details.text(), motivation.text());
             Dialogs.dismissKeyboard(title.input());
             callback.accept(trigger);
         } catch (NumberFormatException e) {
-            new AlertDialog.Builder(form.context).setMessage("Введите интервал и срок целыми числами.")
+            new AlertDialog.Builder(form.context).setMessage("Введите целые числа в полях интервала и сроков.")
                     .setPositiveButton("ОК", null).show();
         } catch (IllegalArgumentException e) {
             new AlertDialog.Builder(form.context).setMessage(e.getMessage()).setPositiveButton("ОК", null).show();

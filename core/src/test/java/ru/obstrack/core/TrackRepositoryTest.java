@@ -242,6 +242,38 @@ public final class TrackRepositoryTest {
         assertEquals("", second.motivation());
     }
 
+    @Test public void triggerSetsAfterUsingActualCreationDateForBothModes() throws Exception {
+        var creation = NOW.plusDays(2);
+        var createdOn = creation.toLocalDate();
+        for (var mode : Trigger.Mode.values()) {
+            var id = UUID.randomUUID();
+            var trigger = new Trigger(id, "Отложить " + mode, "Дача", mode, Trigger.Unit.DAYS,
+                    7, TODAY, null, 2, "", "");
+            repo.saveTrigger(trigger);
+            reopen();
+            assertEquals(trigger, board().triggers.stream().filter(value -> value.id().equals(id)).findFirst().orElseThrow());
+
+            repo.refresh(creation);
+            var first = repo.task(trigger.occurrence(TODAY));
+            assertEquals(creation, first.created());
+            assertEquals(createdOn.plusDays(2), first.after());
+            assertTrue(repo.board(first.after()).searchBacklog(first.title(), Set.of(), false).isEmpty());
+            assertEquals(List.of(first.id()),
+                    ids(repo.board(first.after().plusDays(1)).searchBacklog(first.title(), Set.of(), false)));
+
+            var changed = new Trigger(id, trigger.title(), "Дача", mode, Trigger.Unit.DAYS,
+                    7, TODAY, null, 0, "", "");
+            repo.saveTrigger(changed);
+            repo.status(first.id(), Task.Status.DONE, createdOn, creation);
+            var nextCreation = creation.plusDays(9);
+            repo.refresh(nextCreation);
+            LocalDate nextSlot = mode == Trigger.Mode.CALENDAR ? TODAY.plusDays(7) : createdOn.plusDays(7);
+            var next = repo.task(changed.occurrence(nextSlot));
+            assertEquals(nextCreation.toLocalDate(), next.after());
+            assertEquals(first.after(), repo.task(first.id()).after());
+        }
+    }
+
     @Test public void initialVaultStartsWithoutTriggersAndRejectsForeignFiles() throws Exception {
         assertTrue(board().triggers.isEmpty());
         assertTrue(vault.children(Paths.TRIGGERS).isEmpty());
@@ -716,7 +748,7 @@ public final class TrackRepositoryTest {
     @Test public void reorderWritesOnlyIndexAndRemovedLocationFallsBackToAnywhere() throws Exception {
         Task first = create("Первый", "Дача", null, null);
         var trigger = new Trigger(UUID.randomUUID(), "Тест местоположения", "Дача", Trigger.Mode.CALENDAR,
-                Trigger.Unit.DAYS, 1, TODAY, null);
+                Trigger.Unit.DAYS, 1, TODAY, null, 3, "", "");
         repo.saveTrigger(trigger);
         create("Второй");
         vault.written.clear();
@@ -726,6 +758,7 @@ public final class TrackRepositoryTest {
         reopen();
         assertEquals("Любое", repo.task(first.id()).location());
         assertEquals(Task.ANYWHERE, board().triggers.get(0).location());
+        assertEquals(Integer.valueOf(3), board().triggers.get(0).afterDays());
     }
 
     private void reopen() throws Exception {
