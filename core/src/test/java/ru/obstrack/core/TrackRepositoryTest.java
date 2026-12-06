@@ -162,7 +162,9 @@ public final class TrackRepositoryTest {
                         Task.Relation.RELATED, List.of(related.id()), Task.Relation.DUPLICATES, List.of(child.id())));
         repo.save(parent, linked, TODAY, NOW);
         reopen();
-        assertEquals(linked, board().task(parent.id()));
+        linked = board().task(parent.id());
+        assertEquals("    Markdown code\n\n## Заголовок\n", linked.details());
+        assertTrue(linked.comments().contains(comment));
         assertEquals(List.of(parent.id()), board().task(child.id()).linked(Task.Relation.PARENTS));
         assertEquals(List.of(parent.id()), board().task(child.id()).linked(Task.Relation.DUPLICATED_BY));
         assertEquals(List.of(parent.id()), board().task(related.id()).linked(Task.Relation.RELATED));
@@ -170,20 +172,23 @@ public final class TrackRepositoryTest {
                 null, linked.location(), List.of(), Map.of(Task.Relation.CHILDREN, List.of(child.id())));
         repo.save(linked, renamed, null, NOW);
         assertTrue(vault.read(Paths.task(child)).contains("|Переименовано]]"));
+        assertTrue(vault.read(Paths.plan(TODAY)).contains("|Корпус]]"));
+        repo.openDay(TODAY);
         assertTrue(vault.read(Paths.plan(TODAY)).contains("|Переименовано]]"));
         reopen();
         assertEquals(List.of(), board().task(related.id()).linked(Task.Relation.RELATED));
         assertEquals(List.of(), board().task(child.id()).linked(Task.Relation.DUPLICATED_BY));
-        assertEquals(List.of(), board().task(parent.id()).comments());
+        assertEquals(List.of("Заголовок изменён\nБыло:\nКорпус\nСтало:\nПереименовано"),
+                board().task(parent.id()).comments().stream().map(Task.Comment::text).toList());
     }
 
     @Test public void dayPlansStaySeparateAndCustomCloseMovesOnlyResult() throws Exception {
         Task one = create("Первая");
         Task two = create("Вторая");
         var tomorrow = TODAY.plusDays(1);
-        repo.schedule(one.id(), TODAY, true, TODAY);
-        repo.schedule(two.id(), TODAY, true, TODAY);
-        repo.schedule(one.id(), tomorrow, true, TODAY);
+        repo.schedule(one.id(), TODAY, true, NOW);
+        repo.schedule(two.id(), TODAY, true, NOW);
+        repo.schedule(one.id(), tomorrow, true, NOW);
         repo.move(two.id(), one.id(), TODAY);
         assertEquals(List.of(two.id(), one.id()), ids(board().planned(TODAY)));
         assertEquals(List.of(one.id()), ids(board().planned(tomorrow)));
@@ -191,8 +196,8 @@ public final class TrackRepositoryTest {
         repo.status(one.id(), Task.Status.DONE, tomorrow, NOW);
         reopen();
         var closed = board().task(one.id());
-        assertEquals(1, closed.comments().size());
-        assertTrue(closed.comments().get(0).statusChange());
+        assertEquals(4, closed.comments().size());
+        assertTrue(closed.comments().get(3).statusChange());
         assertEquals(List.of(), board().closed(TODAY));
         assertEquals(List.of(one.id()), ids(board().closed(tomorrow)));
         assertEquals(List.of(two.id()), ids(board().planned(TODAY)));
@@ -229,8 +234,8 @@ public final class TrackRepositoryTest {
         }
         assertNull(board().task(task.id()));
         repo.save(null, task, null, NOW);
-        repo.schedule(task.id(), TODAY, true, TODAY);
-        repo.schedule(task.id(), TODAY, true, TODAY);
+        repo.schedule(task.id(), TODAY, true, NOW);
+        repo.schedule(task.id(), TODAY, true, NOW);
         reopen();
         assertEquals(Task.Status.OPEN, board().task(task.id()).status());
         assertEquals(List.of(task.id()), ids(board().planned(TODAY)));
@@ -242,21 +247,23 @@ public final class TrackRepositoryTest {
         Task task = create("Запланированная");
         LocalDate tomorrow = TODAY.plusDays(1);
         LocalDate later = TODAY.plusDays(2);
-        repo.schedule(task.id(), TODAY, true, TODAY);
-        repo.schedule(task.id(), tomorrow, true, TODAY);
+        repo.schedule(task.id(), TODAY, true, NOW);
+        repo.schedule(task.id(), tomorrow, true, NOW);
         assertEquals(tomorrow, board().preferredPlan(task.id(), tomorrow, TODAY));
         assertEquals(TODAY, board().preferredPlan(task.id(), null, TODAY));
         assertEquals(tomorrow, board().preferredPlan(task.id(), TODAY, tomorrow));
         vault.written.clear();
-        repo.save(task, task, tomorrow, tomorrow, NOW);
+        Task current = board().task(task.id());
+        repo.save(current, current, tomorrow, tomorrow, NOW);
         assertTrue(vault.written.isEmpty());
 
-        repo.save(task, task, tomorrow, later, NOW);
+        repo.save(current, current, tomorrow, later, NOW);
         reopen();
         assertEquals(List.of(TODAY, later), board().upcoming(task.id()));
         assertTrue(board().planned(tomorrow).isEmpty());
 
-        repo.save(task, task, later, null, NOW);
+        current = board().task(task.id());
+        repo.save(current, current, later, null, NOW);
         reopen();
         assertEquals(List.of(TODAY), board().upcoming(task.id()));
     }
@@ -264,17 +271,18 @@ public final class TrackRepositoryTest {
     @Test public void schedulingCannotPassDeadlineButAllowsDeadlineDay() throws Exception {
         LocalDate due = TODAY.plusDays(2);
         Task task = create("Задача со сроком", Task.ANYWHERE, due, null);
-        assertThrows(IOException.class, () -> repo.schedule(task.id(), due.plusDays(1), true, TODAY));
-        repo.schedule(task.id(), due, true, TODAY);
+        assertThrows(IOException.class, () -> repo.schedule(task.id(), due.plusDays(1), true, NOW));
+        repo.schedule(task.id(), due, true, NOW);
         assertEquals(List.of(task.id()), ids(board().planned(due)));
 
-        var changed = task.edit(task.title(), task.details(), task.motivation(), TODAY, task.after(),
-                task.location(), task.comments(), task.links());
-        assertThrows(IOException.class, () -> repo.save(task, changed, due, NOW));
+        Task planned = board().task(task.id());
+        var changed = planned.edit(planned.title(), planned.details(), planned.motivation(), TODAY, planned.after(),
+                planned.location(), planned.comments(), planned.links());
+        assertThrows(IOException.class, () -> repo.save(planned, changed, due, due, NOW));
         assertEquals(due, board().task(task.id()).due());
 
         Task expired = create("Просроченная", Task.ANYWHERE, TODAY.minusDays(1), null);
-        assertThrows(IOException.class, () -> repo.schedule(expired.id(), TODAY, true, TODAY));
+        assertThrows(IOException.class, () -> repo.schedule(expired.id(), TODAY, true, NOW));
         assertTrue(board().planned(TODAY).isEmpty());
     }
 
@@ -285,18 +293,19 @@ public final class TrackRepositoryTest {
         Task elsewhere = create("План дома");
         var yesterday = TODAY.minusDays(1);
         var tomorrow = TODAY.plusDays(1);
-        repo.schedule(old.id(), yesterday, true, yesterday);
-        repo.schedule(morning.id(), TODAY, true, TODAY);
+        repo.schedule(old.id(), yesterday, true, NOW.minusDays(1));
+        repo.schedule(morning.id(), TODAY, true, NOW);
         repo.save(future, future, tomorrow, NOW);
-        repo.schedule(elsewhere.id(), tomorrow, true, TODAY);
+        repo.schedule(elsewhere.id(), tomorrow, true, NOW);
         assertEquals(List.of(future.id(), morning.id()),
                 ids(board().searchBacklog("План", Set.of("Дача"), true)));
         assertEquals(List.of(old.id()), ids(board().searchBacklog("План", Set.of("Дача"), false)));
         assertEquals(new Board.DayCounts(2, 0, 0), board().dayCounts(tomorrow, TODAY));
 
-        assertThrows(IOException.class, () -> repo.save(future, future, yesterday, NOW));
-        assertThrows(IOException.class, () -> repo.schedule(future.id(), yesterday, true, TODAY));
-        repo.schedule(old.id(), yesterday, false, TODAY);
+        Task futurePlanned = board().task(future.id());
+        assertThrows(IOException.class, () -> repo.save(futurePlanned, futurePlanned, yesterday, NOW));
+        assertThrows(IOException.class, () -> repo.schedule(future.id(), yesterday, true, NOW));
+        repo.schedule(old.id(), yesterday, false, NOW);
         assertTrue(board().planned(yesterday).isEmpty());
 
         repo.status(future.id(), Task.Status.DONE, yesterday, NOW);
@@ -309,12 +318,89 @@ public final class TrackRepositoryTest {
         assertEquals(List.of(morning.id()), ids(board().searchBacklog("", Set.of(), true)));
     }
 
+    @Test public void refreshDeletesOnlyOldPlansAndKeepsBackdatedCompletion() throws Exception {
+        Task active = create("Старая открытая");
+        Task completed = create("Сделана задним числом");
+        LocalDate yesterday = TODAY.minusDays(1);
+        repo.schedule(active.id(), yesterday, true, NOW.minusDays(1));
+        repo.schedule(active.id(), TODAY, true, NOW);
+        repo.status(completed.id(), Task.Status.DONE, yesterday, NOW);
+        String result = vault.read(Paths.results(yesterday));
+        assertTrue(result.contains(completed.id().toString()));
+
+        repo.refresh(NOW);
+        reopen();
+        assertNull(vault.read(Paths.plan(yesterday)));
+        assertNotNull(vault.read(Paths.plan(TODAY)));
+        assertEquals(result, vault.read(Paths.results(yesterday)));
+        assertEquals(List.of(completed.id()), ids(board().closed(yesterday)));
+        assertEquals(Task.Status.OPEN, board().task(active.id()).status());
+
+        var stored = board().task(completed.id());
+        var event = stored.comments().get(1);
+        assertEquals(NOW, event.date());
+        assertTrue(event.text().contains("Выполнено задним числом: " + yesterday));
+        var adjusted = stored.changeStatus(Task.Status.DONE, yesterday.minusDays(1), NOW);
+        repo.save(stored, adjusted, null, NOW);
+        assertNull(vault.read(Paths.results(yesterday)));
+        assertTrue(board().task(completed.id()).comments().get(2).text().contains(
+                "Выполнено задним числом: " + yesterday.minusDays(1)));
+    }
+
+    @Test public void savesDatedHistoryAndRepairsAliasesOnlyForTheOpenedDay() throws Exception {
+        LocalDate tomorrow = TODAY.plusDays(1);
+        Task draft = Task.create(UUID.randomUUID(), "Первый заголовок", Task.ANYWHERE, NOW, null, null);
+        repo.save(null, draft, TODAY, NOW);
+        repo.schedule(draft.id(), tomorrow, true, NOW.plusMinutes(1));
+        repo.schedule(draft.id(), tomorrow, true, NOW.plusMinutes(2));
+        var current = board().task(draft.id());
+        assertEquals(List.of("Задача создана", "Задача запланирована на " + TODAY,
+                        "Задача запланирована на " + tomorrow),
+                current.comments().stream().map(Task.Comment::text).toList());
+        assertEquals(List.of(NOW, NOW, NOW.plusMinutes(1)),
+                current.comments().stream().map(Task.Comment::date).toList());
+
+        var formerlyScheduled = vault.read(Paths.plan(tomorrow)).replace("\n", "\r\n");
+        vault.write(Paths.plan(tomorrow), formerlyScheduled);
+        reopen();
+        var changes = current.edit("Заголовок $2", "Строка 1\nСтрока 2", "Причина", null, null,
+                current.location(), current.comments(), current.links());
+        vault.written.clear();
+        repo.save(current, changes, null, NOW.plusMinutes(3));
+        assertEquals(List.of(Paths.task(current), Paths.BACKLOG), vault.written);
+        assertEquals(formerlyScheduled, vault.read(Paths.plan(tomorrow)));
+        repo.openDay(tomorrow);
+        assertEquals(formerlyScheduled.replace("Первый заголовок", "Заголовок $2"),
+                vault.read(Paths.plan(tomorrow)));
+        assertTrue(vault.read(Paths.plan(TODAY)).contains("|Первый заголовок]]"));
+        vault.written.clear();
+        repo.openDay(tomorrow);
+        assertTrue(vault.written.isEmpty());
+
+        reopen();
+        var saved = board().task(current.id());
+        assertEquals(NOW, saved.created());
+        assertEquals(List.of("Заголовок изменён\nБыло:\nПервый заголовок\nСтало:\nЗаголовок $2",
+                        "Детали реализации изменены\nБыло:\n—\nСтало:\nСтрока 1\nСтрока 2",
+                        "Мотивация изменена\nБыло:\n—\nСтало:\nПричина"),
+                saved.comments().subList(3, 6).stream().map(Task.Comment::text).toList());
+        assertTrue(saved.comments().subList(3, 6).stream()
+                .allMatch(comment -> comment.date().equals(NOW.plusMinutes(3))));
+        repo.save(saved, saved, null, NOW.plusMinutes(4));
+        assertEquals(saved, board().task(saved.id()));
+
+        var otherCreationDate = new Task(saved.id(), saved.title(), saved.details(), saved.motivation(), saved.status(),
+                NOW.minusDays(1), saved.statusChanged(), saved.closedOn(), saved.due(), saved.after(),
+                saved.location(), saved.trigger(), saved.comments(), saved.links());
+        assertThrows(IOException.class, () -> repo.save(saved, otherCreationDate, null, NOW));
+    }
+
     @Test public void whenDayBecomesHistoricalOnlySolvedTasksAppearWithoutReloading() throws Exception {
         Task planned = create("Не выполнена");
         Task solved = create("Выполнена");
         Task cancelled = create("Отменена");
         Task duplicate = create("Дубликат");
-        repo.schedule(planned.id(), TODAY, true, TODAY);
+        repo.schedule(planned.id(), TODAY, true, NOW);
         repo.status(solved.id(), Task.Status.DONE, TODAY, NOW);
         repo.status(cancelled.id(), Task.Status.CANCELLED, TODAY, NOW);
         repo.status(duplicate.id(), Task.Status.DUPLICATE, TODAY, NOW);
@@ -335,8 +421,8 @@ public final class TrackRepositoryTest {
         Task planned = create("В плане");
         Task solved = create("Сегодня решена");
         Task cancelled = create("Сегодня отменена");
-        repo.schedule(planned.id(), TODAY, true, TODAY);
-        repo.schedule(solved.id(), TODAY, true, TODAY);
+        repo.schedule(planned.id(), TODAY, true, NOW);
+        repo.schedule(solved.id(), TODAY, true, NOW);
         repo.status(solved.id(), Task.Status.DONE, TODAY, NOW);
         repo.status(cancelled.id(), Task.Status.CANCELLED, TODAY, NOW);
         reopen();
@@ -456,7 +542,7 @@ public final class TrackRepositoryTest {
         reopen();
         assertNull(vault.payload);
         assertEquals(List.of(task.id()), ids(board().closed(TODAY)));
-        assertEquals(1, board().task(task.id()).comments().size());
+        assertEquals(2, board().task(task.id()).comments().size());
         reopen();
         assertEquals(List.of(task.id()), ids(board().closed(TODAY)));
     }
@@ -504,7 +590,7 @@ public final class TrackRepositoryTest {
         Task base = Task.create(UUID.randomUUID(), title, place, NOW, due, null);
         Task task = base.edit(title, "", "", due, after, place, List.of(), Map.of());
         repo.save(null, task, null, NOW);
-        return task;
+        return board().task(task.id());
     }
 
     private List<Task> byTrigger(UUID id) {

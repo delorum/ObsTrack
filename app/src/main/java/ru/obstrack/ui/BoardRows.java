@@ -178,7 +178,7 @@ final class BoardRows extends RecyclerView.Adapter<BoardRows.Holder> {
             primary.setLongClickable(!row.backlog);
             if (row.backlog) {
                 primary.setImageResource(R.drawable.ic_schedule_today);
-                primary.setContentDescription("В план на сегодня");
+                primary.setContentDescription("Выбрать дату плана");
             } else {
                 primary.setImageResource(task.status() == Task.Status.OPEN ? R.drawable.ic_complete : R.drawable.ic_reopen);
                 primary.setContentDescription(task.status() == Task.Status.OPEN

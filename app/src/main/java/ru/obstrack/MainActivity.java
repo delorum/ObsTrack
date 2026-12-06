@@ -157,8 +157,13 @@ public final class MainActivity extends AppCompatActivity implements BoardScreen
 
     @Override public void edit(Task task, LocalDate openedDay) {
         if (busy || board == null) return;
-        LocalDate planned = task == null || task.status() != Task.Status.OPEN ? null
-                : board.preferredPlan(task.id(), openedDay, LocalDate.now());
+        LocalDate today = LocalDate.now();
+        LocalDate planned = null;
+        if (task == null) {
+            if (openedDay != null && !openedDay.isBefore(today)) planned = openedDay;
+        } else if (task.status() == Task.Status.OPEN) {
+            planned = board.preferredPlan(task.id(), openedDay, today);
+        }
         var editor = new TaskEditor(this, board, task, planned, this::showBoard,
                 (original, updated, oldDate, newDate) -> mutate(
                         repo -> repo.save(original, updated, oldDate, newDate, OffsetDateTime.now()), this::showBoard));
@@ -179,8 +184,22 @@ public final class MainActivity extends AppCompatActivity implements BoardScreen
     }
 
     @Override public void schedule(Task task, LocalDate date, boolean add) {
-        mutate(repo -> repo.schedule(task.id(), date, add, LocalDate.now()), () ->
+        mutate(repo -> repo.schedule(task.id(), date, add, OffsetDateTime.now()), () ->
                 Toast.makeText(this, add ? "В плане на " + date : "Убрано из плана", Toast.LENGTH_SHORT).show());
+    }
+
+    @Override public void openDay(LocalDate date) {
+        var repo = repository;
+        if (date == null || repo == null) return;
+        io.execute(() -> {
+            try {
+                repo.openDay(date);
+            } catch (Exception error) {
+                runOnUiThread(() -> {
+                    if (!isDestroyed() && repository == repo) showError(error);
+                });
+            }
+        });
     }
 
     @Override public void move(Task task, Task target, LocalDate date) {
@@ -221,6 +240,7 @@ public final class MainActivity extends AppCompatActivity implements BoardScreen
             return;
         }
         show(Page.BOARD, screen.view());
+        openDay(screen.visibleDay());
     }
 
     private void show(Page next, View view) {

@@ -93,9 +93,17 @@ public record Task(UUID id, String title, String details, String motivation, Sta
         String message = next == status
                 ? "Дата закрытия изменена с " + closedOn + " на " + date
                 : "Статус изменён: «" + status + "» → «" + next + "»";
+        if (next == Status.DONE && date != null && date.isBefore(now.toLocalDate()))
+            message += "\nВыполнено задним числом: " + date;
         history.add(new Comment(UUID.randomUUID(), now, message, true));
         return new Task(id, title, details, motivation, next, created, next == status ? statusChanged : now,
                 date, due, after, location, trigger, history, links);
+    }
+
+    Task comment(OffsetDateTime now, String text) {
+        var history = new ArrayList<>(comments);
+        history.add(new Comment(UUID.randomUUID(), now, text, false));
+        return edit(title, details, motivation, due, after, location, history, links);
     }
 
     public Task relate(Relation type, UUID other, boolean add) {

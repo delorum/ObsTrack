@@ -37,6 +37,7 @@ public final class BoardScreen implements BoardRows.Actions {
         void edit(Task task, LocalDate openedDay);
         void status(Task task, Task.Status status);
         void schedule(Task task, LocalDate date, boolean add);
+        void openDay(LocalDate date);
         void move(Task task, Task target, LocalDate date);
         void refresh();
         void settings();
@@ -87,10 +88,11 @@ public final class BoardScreen implements BoardRows.Actions {
         var toggle = Ui.icon(context, R.drawable.ic_list, "Открыть бэклог", () -> {
             backlog = !backlog;
             displayMode();
+            if (!backlog) actions.openDay(day);
         });
         Ui.icon(toolbar, toggle);
         Ui.icon(toolbar, Ui.icon(context, R.drawable.ic_add, "Новая задача",
-                () -> actions.edit(null, null)));
+                () -> actions.edit(null, visibleDay())));
         Ui.icon(toolbar, Ui.icon(context, R.drawable.ic_refresh, "Обновить", actions::refresh));
         Ui.icon(toolbar, Ui.icon(context, R.drawable.ic_settings, "Настройки", actions::settings));
         root.addView(toolbar);
@@ -192,7 +194,8 @@ public final class BoardScreen implements BoardRows.Actions {
         placeFilter.retainAll(value.locations);
         if (returnToday) {
             backlog = false;
-            showDay(value.today());
+            day = value.today();
+            displayMode();
         } else {
             if (backlog) render();
             updateSearch(false);
@@ -200,6 +203,8 @@ public final class BoardScreen implements BoardRows.Actions {
     }
 
     public void restoreRows() { render(); }
+
+    public LocalDate visibleDay() { return backlog ? null : day; }
 
     private void displayMode() {
         heading.setText(backlog ? "Бэклог" : "ObsTrack");
@@ -223,6 +228,7 @@ public final class BoardScreen implements BoardRows.Actions {
     private void showDay(LocalDate value) {
         day = value;
         displayMode();
+        actions.openDay(day);
     }
 
     private void choosePlaces() {
@@ -350,7 +356,7 @@ public final class BoardScreen implements BoardRows.Actions {
     @Override public void primaryAction(Task task) {
         if (busy) return;
         var today = LocalDate.now();
-        if (backlog) actions.schedule(task, today, true);
+        if (backlog) choosePlanDate(task);
         else if (!task.deadlinePassed(today))
             actions.status(task, task.status() == Task.Status.OPEN ? Task.Status.DONE : Task.Status.OPEN);
     }
@@ -370,14 +376,18 @@ public final class BoardScreen implements BoardRows.Actions {
         render();
     }
 
+    private void choosePlanDate(Task task) {
+        CalendarDialog.show(context, null, false, board, LocalDate.now(), task.due(),
+                date -> actions.schedule(task, date, true));
+    }
+
     private void swipe(Task task) {
         if (busy) return;
         if (backlog) {
             Dialogs.menu(context, new String[]{"Запланировать на сегодня", "Запланировать на другую дату", "В начало списка"},
                     index -> {
                         if (index == 0) actions.schedule(task, LocalDate.now(), true);
-                        if (index == 1) CalendarDialog.show(context, null, false, board, LocalDate.now(), task.due(),
-                                date -> actions.schedule(task, date, true));
+                        if (index == 1) choosePlanDate(task);
                         if (index == 2) actions.move(task, null, null);
                     });
         } else {

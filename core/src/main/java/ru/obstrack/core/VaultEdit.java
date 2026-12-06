@@ -53,19 +53,27 @@ final class VaultEdit {
             if (oldDate != null) list(results, data.results, oldDate).remove(updated.id());
             if (newDate != null) list(results, data.results, newDate).add(0, updated.id());
         }
-        if (old != null && !old.title().equals(updated.title())) {
-            if (isOpen) backlog();
-            data.plans.forEach((date, ids) -> {
-                if (ids.contains(updated.id())) list(plans, data.plans, date);
-            });
-            if (newDate != null) list(results, data.results, newDate);
+        if (old != null && !old.title().equals(updated.title()) && isOpen) backlog();
+    }
+
+    boolean schedule(UUID id, LocalDate date, boolean add) {
+        List<UUID> list = list(plans, data.plans, date);
+        if (!add) return list.remove(id);
+        if (list.contains(id)) return false;
+        return list.add(id);
+    }
+
+    void deletePlansBefore(LocalDate today) {
+        for (LocalDate day : data.plans.keySet()) {
+            if (day.isBefore(today)) plans.put(day, List.of());
         }
     }
 
-    void schedule(UUID id, LocalDate date, boolean add) {
-        List<UUID> list = list(plans, data.plans, date);
-        if (add && !list.contains(id)) list.add(id);
-        if (!add) list.remove(id);
+    void refreshDayAliases(LocalDate date) {
+        for (String path : List.of(Paths.plan(date), Paths.results(date))) {
+            String content = data.raw.get(path);
+            if (content != null) write(path, Markdown.refreshIndexAliases(content, this::task));
+        }
     }
 
     void move(UUID id, UUID target, LocalDate date) {

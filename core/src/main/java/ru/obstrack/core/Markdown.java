@@ -15,12 +15,14 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.function.Function;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 final class Markdown {
     private static final Gson JSON = new Gson();
     private static final Pattern WIKI = Pattern.compile("^\\[\\[(" + Paths.TASKS
             + "/[0-9a-f]{2}/([0-9a-f-]{36}))\\|[^\\]\\r\\n]+]]$");
+    private static final Pattern INDEX_LINK = Pattern.compile("(?m)^- (.+)$");
     private static final String DETAILS = "<!-- obstrack:details -->";
     private static final String MOTIVATION = "<!-- obstrack:motivation -->";
     private static final String COMMENTS = "<!-- obstrack:comments -->";
@@ -140,6 +142,19 @@ final class Markdown {
     static List<UUID> index(String input, String heading) {
         var lines = list(input, heading);
         return lines.stream().map(Markdown::link).collect(toList());
+    }
+
+    static String refreshIndexAliases(String input, Function<UUID, Task> lookup) {
+        Matcher entries = INDEX_LINK.matcher(input);
+        var output = new StringBuffer();
+        while (entries.find()) {
+            String oldLink = entries.group(1);
+            String currentLink = wiki(lookup.apply(link(oldLink)));
+            if (!oldLink.equals(currentLink))
+                entries.appendReplacement(output, Matcher.quoteReplacement("- " + currentLink));
+        }
+        if (output.length() == 0) return input;
+        return entries.appendTail(output).toString();
     }
 
     static String locations(List<String> values) {

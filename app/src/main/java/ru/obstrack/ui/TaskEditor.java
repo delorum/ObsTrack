@@ -52,7 +52,7 @@ public final class TaskEditor {
         this.board = board;
         original = task;
         planned = initialPlan;
-        previousPlan = initialPlan;
+        previousPlan = task == null ? null : initialPlan;
         id = task == null ? UUID.randomUUID() : task.id();
         comments = new ArrayList<>(task == null ? List.of() : task.comments());
         if (task != null) task.links().forEach((type, ids) -> links.put(type, new ArrayList<>(ids)));
@@ -93,6 +93,11 @@ public final class TaskEditor {
         Ui.add(dates, deadline, 0, Ui.WRAP, 1);
         Ui.add(dates, Form.date(context, "Сделать после", after, true, value -> after = value), 0, Ui.WRAP, 1);
         Form.add(form.body, dates);
+        if (task != null) {
+            var created = Ui.label(context, context.getString(R.string.task_created, task.created().toLocalDate()), 14);
+            created.setTextColor(Ui.SECONDARY);
+            Form.add(form.body, created);
+        }
 
         closedButton = Ui.action(context, "", () -> Dialogs.date(context,
                 closedOn == null ? LocalDate.now() : closedOn, date -> {
