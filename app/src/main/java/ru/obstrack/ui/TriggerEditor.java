@@ -72,7 +72,7 @@ public final class TriggerEditor {
         Ui.add(periods, period, 0, Ui.WRAP, 1);
         Form.add(form.body, periods);
 
-        Form.add(form.body, Form.date(context, "Первое появление", start, false, value -> start = value));
+        Form.add(form.body, Form.date(context, "Дата первого плана", start, false, value -> start = value));
         deadline = form.field("Срок выполнения в днях", trigger == null || trigger.deadlineDays() == null
                 ? "" : trigger.deadlineDays().toString(), false);
         deadline.input().setInputType(InputType.TYPE_CLASS_NUMBER);

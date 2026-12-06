@@ -197,28 +197,85 @@ public final class TrackRepositoryTest {
         assertTrue(vault.read(Paths.task(linked)).contains("|Новое имя]]"));
     }
 
-    @Test public void repeatAfterDoneUsesPersistedClosedTriggerAndDate() throws Exception {
-        var trigger = new Trigger(UUID.randomUUID(), "Индекс повтора", "Любое", Trigger.Mode.AFTER_DONE,
-                Trigger.Unit.DAYS, 7, TODAY, null);
-        repo.saveTrigger(trigger);
-        repo.refresh(NOW);
+    @Test public void closingImmediatelyCreatesNextTaskAndPlanFromRecordedCompletionDate() throws Exception {
+        LocalDate firstDate = TODAY.withDayOfMonth(6);
+        LocalDate nextDate = TODAY.withDayOfMonth(31);
+        var trigger = new Trigger(UUID.randomUUID(), "Постричься", Task.ANYWHERE, Trigger.Mode.AFTER_DONE,
+                Trigger.Unit.DAYS, 25, firstDate, null);
+        repo.saveTrigger(trigger, NOW);
         Task first = byTrigger(trigger.id()).get(0);
-        repo.status(first.id(), Task.Status.DONE, TODAY.plusDays(2), NOW.plusDays(2));
+        assertEquals(List.of(first.id()), ids(board().planned(firstDate)));
+        assertNotNull(vault.read(Paths.plan(firstDate)));
+
+        var closedLater = NOW.withDayOfMonth(8);
+        repo.status(first.id(), Task.Status.DONE, firstDate, closedLater);
         var entry = ClosedIndex.read(vault.read(Paths.CLOSED)).get(first.id());
         assertEquals(trigger.id(), entry.trigger());
-        assertEquals(TODAY.plusDays(2), entry.date());
+        assertEquals(firstDate, entry.date());
+        var next = byTrigger(trigger.id()).get(0);
+        assertEquals(closedLater, next.created());
+        assertEquals(List.of(next.id()), ids(board().planned(nextDate)));
+        assertTrue(vault.read(Paths.plan(nextDate)).contains(Markdown.wiki(next.id(), next.title())));
+        assertTrue(next.comments().stream().anyMatch(comment -> comment.text().contains(nextDate.toString())));
+
         reopen();
-        repo.refresh(NOW.plusDays(8));
-        assertTrue(byTrigger(trigger.id()).isEmpty());
-        repo.refresh(NOW.plusDays(9));
-        assertEquals(1, byTrigger(trigger.id()).size());
+        assertEquals(List.of(nextDate), repo.board(closedLater.toLocalDate()).upcoming(next.id()));
+        assertEquals(new TrackRepository.Refresh(0, 0), repo.refresh(closedLater));
+        assertEquals(List.of(next.id()), byTrigger(trigger.id()).stream().map(Task::id).toList());
+        assertThrows(IOException.class, () -> repo.status(first.id(), Task.Status.OPEN, null, closedLater));
+    }
+
+    @Test public void earlyCompletionAndCancellationContinueFromTheirCorrespondingDates() throws Exception {
+        var trigger = new Trigger(UUID.randomUUID(), "Досрочный повтор", Task.ANYWHERE, Trigger.Mode.AFTER_DONE,
+                Trigger.Unit.DAYS, 7, TODAY.plusDays(20), null);
+        repo.saveTrigger(trigger, NOW);
+        var first = byTrigger(trigger.id()).get(0);
+        repo.status(first.id(), Task.Status.DONE, TODAY, NOW);
+        var next = byTrigger(trigger.id()).get(0);
+        assertEquals(List.of(next.id()), ids(board().planned(TODAY.plusDays(7))));
+
+        repo.status(next.id(), Task.Status.CANCELLED, TODAY, NOW);
+        var replacement = byTrigger(trigger.id()).get(0);
+        assertEquals(List.of(replacement.id()), ids(board().planned(TODAY.plusDays(14))));
+        assertEquals(new TrackRepository.Refresh(0, 0), repo.refresh(NOW));
+    }
+
+    @Test public void refreshCreatesMissingLegacyTriggerWithTodayAsTheEarliestPlan() throws Exception {
+        var trigger = new Trigger(UUID.randomUUID(), "Пропущенный старт", Task.ANYWHERE, Trigger.Mode.AFTER_DONE,
+                Trigger.Unit.DAYS, 7, TODAY.minusDays(3), 4);
+        vault.write(Paths.trigger(trigger.id()), Markdown.trigger(trigger));
+        reopen();
+        assertEquals(new TrackRepository.Refresh(0, 1), repo.refresh(NOW));
+        var task = byTrigger(trigger.id()).get(0);
+        assertEquals(List.of(task.id()), ids(board().planned(TODAY)));
+        assertEquals(TODAY.plusDays(4), task.due());
+        assertNull(vault.read(Paths.plan(trigger.start())));
+        assertEquals(new TrackRepository.Refresh(0, 0), repo.refresh(NOW));
+    }
+
+    @Test public void succeedingOccurrenceAndPlanRecoverTogetherAfterFailedWrite() throws Exception {
+        var trigger = new Trigger(UUID.randomUUID(), "Проверка восстановления", Task.ANYWHERE, Trigger.Mode.AFTER_DONE,
+                Trigger.Unit.DAYS, 5, TODAY, null);
+        repo.saveTrigger(trigger, NOW);
+        var first = byTrigger(trigger.id()).get(0);
+        LocalDate target = TODAY.plusDays(5);
+        vault.failing = Paths.plan(target);
+        assertThrows(IOException.class, () -> repo.status(first.id(), Task.Status.DONE, TODAY, NOW));
+        assertNotNull(vault.payload);
+        vault.failing = null;
+        reopen();
+        assertNull(vault.payload);
+        assertEquals(Task.Status.DONE, repo.task(first.id()).status());
+        var next = byTrigger(trigger.id()).get(0);
+        assertEquals(List.of(next.id()), ids(board().planned(target)));
+        assertEquals(new TrackRepository.Refresh(0, 0), repo.refresh(NOW));
     }
 
     @Test public void triggerCopiesOptionalMarkdownIntoNewOccurrencesOnly() throws Exception {
         var id = UUID.randomUUID();
         var trigger = new Trigger(id, "Проверка шаблона", "Дача", Trigger.Mode.CALENDAR, Trigger.Unit.DAYS,
                 1, TODAY, null, "- Первая строка\n- Вторая строка", "Причина\n\nЕщё причина\n");
-        repo.saveTrigger(trigger);
+        repo.saveTrigger(trigger, NOW);
         reopen();
         assertEquals(trigger, board().triggers.get(0));
         repo.locations(List.of(Task.ANYWHERE));
@@ -231,7 +288,7 @@ public final class TrackRepositoryTest {
         assertEquals(trigger.motivation(), first.motivation());
 
         repo.saveTrigger(new Trigger(id, trigger.title(), Task.ANYWHERE, trigger.mode(), trigger.unit(),
-                trigger.interval(), trigger.start(), null, "Другие детали", ""));
+                trigger.interval(), trigger.start(), null, "Другие детали", ""), NOW);
         repo.status(first.id(), Task.Status.DONE, TODAY, NOW);
         reopen();
         assertEquals(trigger.details(), repo.task(first.id()).details());
@@ -249,7 +306,7 @@ public final class TrackRepositoryTest {
             var id = UUID.randomUUID();
             var trigger = new Trigger(id, "Отложить " + mode, "Дача", mode, Trigger.Unit.DAYS,
                     7, TODAY, null, 2, "", "");
-            repo.saveTrigger(trigger);
+            repo.saveTrigger(trigger, creation);
             reopen();
             assertEquals(trigger, board().triggers.stream().filter(value -> value.id().equals(id)).findFirst().orElseThrow());
 
@@ -263,16 +320,15 @@ public final class TrackRepositoryTest {
 
             var changed = new Trigger(id, trigger.title(), "Дача", mode, Trigger.Unit.DAYS,
                     7, TODAY, null, 1, "", "");
-            repo.saveTrigger(changed);
+            repo.saveTrigger(changed, creation);
             repo.status(first.id(), Task.Status.DONE, createdOn, creation);
-            var nextCreation = creation.plusDays(9);
-            repo.refresh(nextCreation);
             LocalDate nextSlot = mode == Trigger.Mode.CALENDAR ? TODAY.plusDays(7) : createdOn.plusDays(7);
             var next = repo.task(changed.occurrence(nextSlot));
-            assertEquals(nextCreation.toLocalDate(), next.after());
-            assertTrue(repo.board(nextCreation.toLocalDate()).searchBacklog(next.title(), Set.of(), false).isEmpty());
+            assertEquals(createdOn, next.after());
+            assertTrue(repo.board(createdOn).searchBacklog(next.title(), Set.of(), true).isEmpty());
             assertEquals(List.of(next.id()),
-                    ids(repo.board(nextCreation.toLocalDate().plusDays(1)).searchBacklog(next.title(), Set.of(), false)));
+                    ids(repo.board(createdOn.plusDays(1)).searchBacklog(next.title(), Set.of(), true)));
+            assertEquals(List.of(next.id()), ids(board().planned(nextSlot)));
             assertEquals(first.after(), repo.task(first.id()).after());
         }
     }
@@ -282,15 +338,15 @@ public final class TrackRepositoryTest {
                 Trigger.Unit.DAYS, 1, TODAY, null, 0, "", "");
         var blank = new Trigger(UUID.randomUUID(), "Пустой отступ", Task.ANYWHERE, Trigger.Mode.CALENDAR,
                 Trigger.Unit.DAYS, 1, TODAY, null);
-        repo.saveTrigger(zero);
-        repo.saveTrigger(blank);
+        repo.saveTrigger(zero, NOW);
+        repo.saveTrigger(blank, NOW);
         reopen();
         repo.refresh(NOW);
         var zeroId = zero.occurrence(TODAY);
         var blankId = blank.occurrence(TODAY);
         assertNull(repo.task(zeroId).after());
         assertNull(repo.task(blankId).after());
-        assertEquals(Set.of(zeroId, blankId), Set.copyOf(ids(board().searchBacklog("", Set.of(), false))));
+        assertEquals(Set.of(zeroId, blankId), Set.copyOf(ids(board().searchBacklog("", Set.of(), true))));
     }
 
     @Test public void initialVaultStartsWithoutTriggersAndRejectsForeignFiles() throws Exception {
@@ -681,10 +737,11 @@ public final class TrackRepositoryTest {
     @Test public void expiresAfterDeadlineAndProducesOnlyOneOpenTaskPerTrigger() throws Exception {
         var meter = new Trigger(UUID.randomUUID(), "Календарная задача", Task.ANYWHERE, Trigger.Mode.CALENDAR,
                 Trigger.Unit.MONTHS, 1, TODAY.withDayOfMonth(15), 4);
-        repo.saveTrigger(meter);
+        repo.saveTrigger(meter, NOW);
         reopen();
         assertEquals(List.of(meter), board().triggers);
-        assertEquals(0, byTrigger(meter.id()).size());
+        assertEquals(1, byTrigger(meter.id()).size());
+        assertEquals(1, board().planned(TODAY.withDayOfMonth(15)).size());
         var dec15 = NOW.withDayOfMonth(15);
         repo.refresh(dec15);
         Task first = byTrigger(meter.id()).get(0);
@@ -694,9 +751,9 @@ public final class TrackRepositoryTest {
         var changes = repo.refresh(dec15.plusDays(5));
         assertEquals(1, changes.cancelled());
         assertEquals(Task.Status.CANCELLED, repo.task(first.id()).status());
-        repo.refresh(dec15.plusMonths(1));
         Task next = byTrigger(meter.id()).get(0);
         assertNotEquals(first.id(), next.id());
+        assertEquals(List.of(next.id()), ids(board().planned(dec15.plusMonths(1).toLocalDate())));
         assertThrows(IOException.class, () -> repo.status(first.id(), Task.Status.OPEN, null, NOW));
         repo.refresh(dec15.plusMonths(1));
         assertEquals(List.of(next.id()), byTrigger(meter.id()).stream().map(Task::id).toList());
@@ -706,33 +763,46 @@ public final class TrackRepositoryTest {
         LocalDate start = LocalDate.of(2026, 12, 25);
         var trigger = new Trigger(UUID.randomUUID(), "Раз в две недели", Task.ANYWHERE, Trigger.Mode.CALENDAR,
                 Trigger.Unit.WEEKS, 2, start, null);
-        repo.saveTrigger(trigger);
+        repo.saveTrigger(trigger, NOW);
         reopen();
         Trigger stored = board().triggers.get(0);
         assertEquals(trigger, stored);
-        assertEquals(start, stored.nextSlot(LocalDate.of(2027, 1, 7), false, null));
-        assertEquals(LocalDate.of(2027, 1, 8), stored.nextSlot(LocalDate.of(2027, 1, 8), false, null));
+        assertEquals(start, stored.nextSlot(LocalDate.of(2027, 1, 7), null, id -> false));
+        assertEquals(LocalDate.of(2027, 1, 8), stored.nextSlot(LocalDate.of(2027, 1, 8), null, id -> false));
+    }
+
+    @Test public void earlyCalendarCompletionKeepsEndOfMonthSchedule() throws Exception {
+        var firstDate = LocalDate.of(2027, 1, 31);
+        var trigger = new Trigger(UUID.randomUUID(), "Последний день месяца", Task.ANYWHERE,
+                Trigger.Mode.CALENDAR, Trigger.Unit.MONTHS, 1, firstDate, null);
+        repo.saveTrigger(trigger, NOW);
+        var first = byTrigger(trigger.id()).get(0);
+        assertEquals(List.of(first.id()), ids(board().planned(firstDate)));
+        repo.status(first.id(), Task.Status.DONE, TODAY, NOW);
+        var next = byTrigger(trigger.id()).get(0);
+        assertEquals(List.of(next.id()), ids(board().planned(LocalDate.of(2027, 2, 28))));
+        repo.status(next.id(), Task.Status.DONE, TODAY, NOW);
+        var last = byTrigger(trigger.id()).get(0);
+        assertEquals(List.of(last.id()), ids(board().planned(LocalDate.of(2027, 3, 31))));
     }
 
     @Test public void weeksAfterDoneCountFromCompletionDate() {
         var trigger = new Trigger(UUID.randomUUID(), "Неделя после выполнения", Task.ANYWHERE,
                 Trigger.Mode.AFTER_DONE, Trigger.Unit.WEEKS, 1, TODAY, null);
         LocalDate completed = TODAY.plusDays(2);
-        assertNull(trigger.nextSlot(completed.plusDays(6), false, completed));
-        assertEquals(completed.plusWeeks(1), trigger.nextSlot(completed.plusWeeks(1), false, completed));
+        assertEquals(completed.plusWeeks(1), trigger.nextSlot(completed, completed, id -> false));
     }
 
     @Test public void afterDoneUsesActualCompletionAndCalendarClampsShortMonths() throws Exception {
         var setup = new Trigger(UUID.randomUUID(), "Интервал", "Любое", Trigger.Mode.AFTER_DONE,
                 Trigger.Unit.DAYS, 7, TODAY, null);
-        assertEquals(TODAY, setup.nextSlot(TODAY, false, null));
+        assertEquals(TODAY, setup.nextSlot(TODAY, null, id -> false));
         Task done = Task.create(UUID.randomUUID(), "Интервал", "Любое", NOW, null, setup.id())
                 .changeStatus(Task.Status.DONE, TODAY.plusDays(2), NOW.plusDays(2));
-        assertNull(setup.nextSlot(TODAY.plusDays(8), false, done.closedOn()));
-        assertEquals(TODAY.plusDays(9), setup.nextSlot(TODAY.plusDays(9), false, done.closedOn()));
+        assertEquals(TODAY.plusDays(9), setup.nextSlot(TODAY.plusDays(8), done.closedOn(), id -> false));
         var annual = new Trigger(UUID.randomUUID(), "Год", "Любое", Trigger.Mode.CALENDAR,
                 Trigger.Unit.YEARS, 1, LocalDate.parse("2024-02-29"), null);
-        assertEquals(LocalDate.parse("2025-02-28"), annual.nextSlot(LocalDate.parse("2025-02-28"), false, null));
+        assertEquals(LocalDate.parse("2025-02-28"), annual.nextSlot(LocalDate.parse("2025-02-28"), null, id -> false));
     }
 
     @Test public void failedBatchRecoversTruncatedWriteWithoutDuplicateEntries() throws Exception {
@@ -768,7 +838,7 @@ public final class TrackRepositoryTest {
         Task first = create("Первый", "Дача", null, null);
         var trigger = new Trigger(UUID.randomUUID(), "Тест местоположения", "Дача", Trigger.Mode.CALENDAR,
                 Trigger.Unit.DAYS, 1, TODAY, null, 3, "", "");
-        repo.saveTrigger(trigger);
+        repo.saveTrigger(trigger, NOW);
         create("Второй");
         vault.written.clear();
         repo.move(first.id(), null, null);
@@ -807,10 +877,8 @@ public final class TrackRepositoryTest {
 
     private List<Task> byTrigger(UUID id) throws IOException {
         var result = new java.util.ArrayList<Task>();
-        for (var card : board().searchBacklog("", Set.of(), false)) {
-            var task = repo.task(card.id());
-            if (id.equals(task.trigger())) result.add(task);
-        }
+        for (var entry : BacklogIndex.read(vault.read(Paths.BACKLOG)).values())
+            if (id.equals(entry.trigger())) result.add(repo.task(entry.id()));
         return result;
     }
 

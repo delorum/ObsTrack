@@ -4,6 +4,7 @@ import java.nio.charset.StandardCharsets;
 import java.time.LocalDate;
 import java.time.temporal.ChronoUnit;
 import java.util.UUID;
+import java.util.function.Predicate;
 
 public record Trigger(UUID id, String title, String location, Mode mode, Unit unit, int interval,
                       LocalDate start, Integer deadlineDays, Integer afterDays, String details, String motivation) {
@@ -44,20 +45,30 @@ public record Trigger(UUID id, String title, String location, Mode mode, Unit un
             throw new IllegalArgumentException("Введите для «Сделать после» число от нуля");
     }
 
-    LocalDate nextSlot(LocalDate today, boolean hasOpen, LocalDate lastDone) {
-        if (today.isBefore(start) || hasOpen) return null;
-        if (mode == Mode.CALENDAR) {
-            boolean alignMonthStart = unit == Unit.MONTHS || unit == Unit.YEARS;
-            LocalDate from = alignMonthStart ? start.withDayOfMonth(1) : start;
-            LocalDate to = alignMonthStart ? today.withDayOfMonth(1) : today;
-            long periods = unit.chrono.between(from, to) / interval;
-            LocalDate slot = start.plus(periods * interval, unit.chrono);
-            if (slot.isAfter(today)) slot = start.plus((periods - 1) * interval, unit.chrono);
-            if (deadlineDays != null && today.isAfter(slot.plusDays(deadlineDays))) return null;
+    LocalDate nextSlot(LocalDate today, LocalDate lastDone, Predicate<UUID> used) {
+        if (mode == Mode.AFTER_DONE) {
+            LocalDate slot = lastDone == null ? start : lastDone.plus(interval, unit.chrono);
+            while (used.test(occurrence(slot))) slot = slot.plus(interval, unit.chrono);
             return slot;
         }
-        LocalDate slot = lastDone == null ? start : lastDone.plus(interval, unit.chrono);
-        return slot.isAfter(today) ? null : slot;
+
+        long period = today.isBefore(start) ? 0 : calendarPeriod(today);
+        LocalDate slot = calendarSlot(period);
+        while ((deadlineDays != null && today.isAfter(slot.plusDays(deadlineDays))) || used.test(occurrence(slot)))
+            slot = calendarSlot(++period);
+        return slot;
+    }
+
+    private long calendarPeriod(LocalDate date) {
+        boolean alignMonths = unit == Unit.MONTHS || unit == Unit.YEARS;
+        LocalDate from = alignMonths ? start.withDayOfMonth(1) : start;
+        LocalDate to = alignMonths ? date.withDayOfMonth(1) : date;
+        long period = unit.chrono.between(from, to) / interval;
+        return calendarSlot(period).isAfter(date) ? period - 1 : period;
+    }
+
+    private LocalDate calendarSlot(long period) {
+        return start.plus(period * interval, unit.chrono);
     }
 
     UUID occurrence(LocalDate date) {

@@ -229,7 +229,7 @@ public final class MainActivity extends AppCompatActivity implements BoardScreen
     private void editTrigger(Trigger trigger) {
         if (busy || board == null) return;
         var editor = new TriggerEditor(this, trigger, board.locations, this::settings,
-                value -> mutate(repo -> repo.saveTrigger(value), this::settings),
+                value -> mutate(repo -> repo.saveTrigger(value, OffsetDateTime.now()), this::settings),
                 id -> mutate(repo -> repo.deleteTrigger(id), this::settings));
         show(Page.TRIGGER, editor.view());
     }

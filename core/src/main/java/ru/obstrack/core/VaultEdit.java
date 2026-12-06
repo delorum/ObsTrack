@@ -31,7 +31,7 @@ final class VaultEdit {
         if (updated.equals(old)) return;
         if (updated.trigger() != null && updated.status() == Task.Status.OPEN
                 && (old == null || old.status() != Task.Status.OPEN)
-                && hasOpenSibling(updated))
+                && hasOpenTrigger(updated.trigger(), updated.id()))
             throw new IOException("Для этого триггера уже есть открытая задача");
 
         changed.put(updated.id(), updated);
@@ -181,14 +181,18 @@ final class VaultEdit {
         });
     }
 
-    private boolean hasOpenSibling(Task updated) {
+    boolean hasOpenTrigger(UUID trigger, UUID excluding) {
         for (var entry : data.openIndex.values())
-            if (!entry.id().equals(updated.id()) && !changed.containsKey(entry.id())
-                    && updated.trigger().equals(entry.trigger())) return true;
-        for (Task sibling : changed.values())
-            if (!sibling.id().equals(updated.id()) && sibling.status() == Task.Status.OPEN
-                    && updated.trigger().equals(sibling.trigger())) return true;
+            if (!entry.id().equals(excluding) && !changed.containsKey(entry.id())
+                    && trigger.equals(entry.trigger())) return true;
+        for (Task task : changed.values())
+            if (!task.id().equals(excluding) && task.status() == Task.Status.OPEN
+                    && trigger.equals(task.trigger())) return true;
         return false;
+    }
+
+    boolean containsTask(UUID id) {
+        return changed.containsKey(id) || data.openIndex.containsKey(id) || data.closedIndex.containsKey(id);
     }
 
     private BacklogIndex.Entry openEntry(UUID id) {
