@@ -2,7 +2,6 @@ package ru.obstrack.ui;
 
 import android.app.Dialog;
 import android.content.Context;
-import android.text.InputType;
 import android.view.View;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
@@ -65,7 +64,6 @@ public final class TaskEditor {
         form = new Form(context, task == null ? "Новая задача" : "Задача", back);
         form.icon(R.drawable.ic_save, "Сохранить задачу", () -> save(save));
         title = form.field("Заголовок", task == null ? "" : task.title(), false);
-        if (task == null) title.input().setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
         var selectors = Ui.row(context);
         boolean statusLocked = task != null && task.deadlinePassed(LocalDate.now());
         if (task != null) {

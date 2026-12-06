@@ -4,6 +4,7 @@ import android.content.Context;
 import android.content.res.ColorStateList;
 import android.graphics.Color;
 import android.graphics.drawable.GradientDrawable;
+import android.text.InputType;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
@@ -104,7 +105,12 @@ final class Ui {
         frame.setHint(hint);
         var input = new TextInputEditText(frame.getContext());
         input.setSingleLine(!multiple);
-        if (multiple) input.setMinLines(2);
+        int inputType = InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES;
+        if (multiple) {
+            inputType |= InputType.TYPE_TEXT_FLAG_MULTI_LINE;
+            input.setMinLines(2);
+        }
+        input.setInputType(inputType);
         input.setTextColor(TEXT);
         frame.addView(input, new LinearLayout.LayoutParams(MATCH, WRAP));
         pad(input, 12, 12);
