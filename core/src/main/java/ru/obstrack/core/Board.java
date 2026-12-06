@@ -22,6 +22,8 @@ public final class Board {
     private final Map<LocalDate, List<UUID>> results;
     private final Map<UUID, List<LocalDate>> upcoming;
     private final Map<UUID, String> titles;
+    private final Map<UUID, ClosedIndex.Entry> closedIndex;
+    private final Map<LocalDate, DayCounts> closedCounts;
     private final LocalDate today;
     public final List<String> locations;
     public final List<Trigger> triggers;
@@ -34,6 +36,13 @@ public final class Board {
         results = Map.copyOf(data.results);
         locations = List.copyOf(data.locations);
         triggers = data.triggers.values().stream().sorted(Comparator.comparing(Trigger::title)).collect(toList());
+        closedIndex = data.closedIndex;
+        closedCounts = new HashMap<>();
+        data.closedByDay.forEach((date, ids) -> {
+            int solved = 0;
+            for (UUID id : ids) if (closedIndex.get(id).status() == Task.Status.DONE) solved++;
+            closedCounts.put(date, new DayCounts(0, solved, ids.size() - solved));
+        });
         titles = new HashMap<>();
         for (UUID id : backlog) titles.put(id, normalize(tasks.get(id).title()));
         data.closedIndex.forEach((id, entry) -> titles.put(id, normalize(entry.title())));
@@ -48,6 +57,21 @@ public final class Board {
     public LocalDate today() { return today; }
 
     public Task task(UUID id) { return tasks.get(id); }
+
+    public record Card(UUID id, String title, Task.Status status, LocalDate due, String location, Task task) {
+        public static Card from(Task task) {
+            return new Card(task.id(), task.title(), task.status(), task.due(), task.location(), task);
+        }
+
+        public boolean deadlinePassed(LocalDate today) { return due != null && today.isAfter(due); }
+    }
+
+    public Card card(UUID id) {
+        var task = tasks.get(id);
+        if (task != null) return Card.from(task);
+        var entry = closedIndex.get(id);
+        return entry == null ? null : new Card(id, entry.title(), entry.status(), entry.due(), entry.location(), null);
+    }
     public List<LocalDate> upcoming(UUID id) { return upcoming.getOrDefault(id, List.of()); }
 
     public LocalDate preferredPlan(UUID id, LocalDate openedDay, LocalDate currentDate) {
@@ -58,14 +82,14 @@ public final class Board {
 
     public List<Task> planned(LocalDate date) {
         return plans.getOrDefault(date, List.of()).stream().map(tasks::get)
-                .filter(task -> task.status() == Task.Status.OPEN).collect(toList());
+                .filter(task -> task != null && task.status() == Task.Status.OPEN).collect(toList());
     }
 
-    public List<Task> closed(LocalDate date) {
-        return results.getOrDefault(date, List.of()).stream().map(tasks::get).collect(toList());
+    public List<Card> closed(LocalDate date) {
+        return results.getOrDefault(date, List.of()).stream().map(this::card).collect(toList());
     }
 
-    public record DayView(boolean past, List<Task> planned, List<Task> finished) {}
+    public record DayView(boolean past, List<Task> planned, List<Card> finished) {}
 
     public DayView dayView(LocalDate date, LocalDate currentDate) {
         boolean past = date.isBefore(currentDate);
@@ -80,13 +104,11 @@ public final class Board {
         int open = 0;
         if (!date.isBefore(currentDate)) {
             for (UUID id : plans.getOrDefault(date, List.of()))
-                if (tasks.get(id).status() == Task.Status.OPEN) open++;
+                if (!closedIndex.containsKey(id)) open++;
         }
         if (date.isAfter(currentDate)) return new DayCounts(open, 0, 0);
-        var closed = results.getOrDefault(date, List.of());
-        int solved = 0;
-        for (UUID id : closed) if (tasks.get(id).status() == Task.Status.DONE) solved++;
-        return new DayCounts(open, solved, closed.size() - solved);
+        var closed = closedCounts.get(date);
+        return closed == null ? new DayCounts(open, 0, 0) : new DayCounts(open, closed.solved(), closed.otherClosed());
     }
 
     public boolean matchesPlanning(Task task, boolean scheduledOnly) {
@@ -109,19 +131,21 @@ public final class Board {
         return matches.stream().map(Match::task).collect(toList());
     }
 
-    public List<Task> searchLinks(String query, UUID source, Set<UUID> linked) {
+    public List<Card> searchLinks(String query, UUID source, Set<UUID> linked) {
         String key = normalize(query.strip());
-        return tasks.values().stream().filter(task -> !task.id().equals(source) && !linked.contains(task.id()))
-                .map(task -> {
-                    String title = titles.get(task.id());
+        return titles.keySet().stream().filter(id -> !id.equals(source) && !linked.contains(id))
+                .map(id -> {
+                    String title = titles.get(id);
                     int ranking = rank(title, key);
-                    return new Match(task, ranking < 0 || title.equals(key) ? ranking : ranking + 1, Long.MAX_VALUE);
+                    return new LinkMatch(id, ranking < 0 || title.equals(key) ? ranking : ranking + 1);
                 })
                 .filter(match -> match.rank >= 0)
-                .sorted(Comparator.comparingInt(Match::rank)
-                        .thenComparing(match -> titles.get(match.task.id())))
-                .limit(30).map(Match::task).collect(toList());
+                .sorted(Comparator.comparingInt(LinkMatch::rank).thenComparing(match -> titles.get(match.id))
+                        .thenComparing(LinkMatch::id))
+                .limit(30).map(match -> card(match.id)).collect(toList());
     }
+
+    private record LinkMatch(UUID id, int rank) {}
 
     public long daysLeft(Task task) {
         return task.due() == null ? Long.MAX_VALUE : ChronoUnit.DAYS.between(today, task.due());

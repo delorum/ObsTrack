@@ -16,10 +16,10 @@ final class ClosedIndex {
     private static final String METADATA = " <!-- obstrack: ";
     private static final Gson JSON = new Gson();
 
-    record Entry(UUID id, String title, Task.Status status, LocalDate date, UUID trigger) {
+    record Entry(UUID id, String title, Task.Status status, LocalDate date, UUID trigger, LocalDate due, String location) {
         static Entry from(Task task) {
             return task == null || task.status() == Task.Status.OPEN ? null
-                    : new Entry(task.id(), task.title(), task.status(), task.closedOn(), task.trigger());
+                    : new Entry(task.id(), task.title(), task.status(), task.closedOn(), task.trigger(), task.due(), task.location());
         }
     }
 
@@ -35,6 +35,8 @@ final class ClosedIndex {
             metadata.addProperty("status", entry.status().name());
             metadata.addProperty("closed_on", entry.date().toString());
             if (entry.trigger() != null) metadata.addProperty("trigger", entry.trigger().toString());
+            if (entry.due() != null) metadata.addProperty("due", entry.due().toString());
+            if (!entry.location().equals(Task.ANYWHERE)) metadata.addProperty("location", entry.location());
             out.append("- ").append(Markdown.wiki(entry.id(), entry.title())).append(METADATA)
                     .append(JSON.toJson(metadata)).append(" -->\n");
         }
@@ -55,8 +57,10 @@ final class ClosedIndex {
             Task.Status status = Task.Status.valueOf(fields.get("status").getAsString());
             LocalDate date = LocalDate.parse(fields.get("closed_on").getAsString());
             UUID trigger = fields.has("trigger") ? UUID.fromString(fields.get("trigger").getAsString()) : null;
+            LocalDate due = fields.has("due") ? LocalDate.parse(fields.get("due").getAsString()) : null;
+            String location = fields.has("location") ? fields.get("location").getAsString() : Task.ANYWHERE;
             if (status == Task.Status.OPEN || !wiki.equals(Markdown.wiki(id, title))
-                    || result.putIfAbsent(id, new Entry(id, title, status, date, trigger)) != null)
+                    || result.putIfAbsent(id, new Entry(id, title, status, date, trigger, due, location)) != null)
                 throw new IllegalArgumentException("Некорректная запись о завершённой задаче: " + id);
         }
         return result;

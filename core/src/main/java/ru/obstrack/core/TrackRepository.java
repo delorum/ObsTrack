@@ -25,25 +25,30 @@ public final class TrackRepository {
     }
 
     public void open() throws IOException {
-        open(null);
-    }
-
-    /** Previous snapshot must belong to the same storage tree and be used on the same worker. */
-    public void open(TrackRepository previous) throws IOException {
-        VaultData cached = previous == null ? null : previous.data;
         data = null;
-        if (journal.recover()) cached = null;
+        journal.recover();
         var children = VaultData.trackedChildren(storage, Paths.ROOT);
         if (children == null || children.isEmpty()) initialize();
-        var loaded = VaultData.load(storage, cached);
-        loaded.reconcileClosedIndex(journal);
-        data = loaded;
+        data = VaultData.loadIndexed(storage);
+    }
+
+    public void synchronize(LocalDate today) throws IOException {
+        journal.recover();
+        VaultData.synchronize(storage, journal, today);
+        data = VaultData.loadIndexed(storage);
+    }
+
+    public Task task(UUID id) throws IOException {
+        if (!data.tasks.containsKey(id) && !data.closedIndex.containsKey(id))
+            throw VaultData.needsSync(Paths.task(id), "задача отсутствует в индексах");
+        return data.loadTask(id);
     }
 
     private void initialize() throws IOException {
         var changes = new ArrayList<Journal.Change>();
         changes.add(new Journal.Change(Paths.SCHEMA, null, FORMAT));
         changes.add(new Journal.Change(Paths.BACKLOG, null, "# " + BACKLOG_HEADING + "\n\n"));
+        changes.add(new Journal.Change(Paths.PLANS, null, PlanIndex.write(Map.of())));
         changes.add(new Journal.Change(Paths.CLOSED, null, ClosedIndex.write(Map.of())));
         changes.add(new Journal.Change(Paths.LOCATIONS, null, Markdown.locations(DEFAULT_LOCATIONS)));
         journal.commit(changes, List.of(Paths.TASKS, Paths.DAYS, Paths.TRIGGERS));
@@ -60,7 +65,9 @@ public final class TrackRepository {
 
     public void save(Task original, Task updated, LocalDate previousPlan, LocalDate planned,
                      OffsetDateTime now) throws IOException {
-        if (!Objects.equals(data.tasks.get(updated.id()), original))
+        Task persisted = original != null && data.closedIndex.containsKey(updated.id())
+                ? task(updated.id()) : data.tasks.get(updated.id());
+        if (!Objects.equals(persisted, original) || (original == null && data.closedIndex.containsKey(updated.id())))
             throw new IOException("Задача уже изменилась. Откройте её заново.");
         if (original == null && updated.status() != Task.Status.OPEN)
             throw new IOException("Новая задача должна быть в статусе «Не сделано».");
@@ -94,14 +101,14 @@ public final class TrackRepository {
     }
 
     public void status(UUID id, Task.Status status, LocalDate closedOn, OffsetDateTime now) throws IOException {
-        Task original = require(id);
+        Task original = task(id);
         save(original, original.changeStatus(status, closedOn, now), null, now);
     }
 
     public void schedule(UUID id, LocalDate date, boolean add, OffsetDateTime now) throws IOException {
         var edit = new VaultEdit(data, journal);
         if (add) {
-            Task task = require(id);
+            Task task = task(id);
             if (task.status() != Task.Status.OPEN) throw new IOException("Задача уже закрыта");
             requirePlanningDate(date, now.toLocalDate(), task.due());
             if (edit.schedule(id, date, true)) edit.put(plannedComment(task, date, now));
@@ -111,9 +118,9 @@ public final class TrackRepository {
         edit.commit();
     }
 
-    public void openDay(LocalDate date) throws IOException {
+    public void openDay(LocalDate date, LocalDate today) throws IOException {
         var edit = new VaultEdit(data, journal);
-        edit.refreshDayAliases(date);
+        edit.refreshDayAliases(date, today);
         edit.commit();
     }
 
@@ -171,7 +178,7 @@ public final class TrackRepository {
             LocalDate slot = trigger.nextSlot(today, openTriggers.contains(trigger.id()), lastDone.get(trigger.id()));
             if (slot == null) continue;
             UUID id = trigger.occurrence(slot);
-            if (data.tasks.containsKey(id)) continue;
+            if (data.tasks.containsKey(id) || data.closedIndex.containsKey(id)) continue;
             LocalDate dueStart = trigger.mode() == Trigger.Mode.AFTER_DONE ? today : slot;
             LocalDate due = trigger.deadlineDays() == null ? null : dueStart.plusDays(trigger.deadlineDays());
             edit.put(Task.create(id, trigger.title(), trigger.location(), now, due, trigger.id(),
@@ -205,9 +212,4 @@ public final class TrackRepository {
             throw new IOException("Выберите дату не позже срока «Сделать до» (" + due + ").");
     }
 
-    private Task require(UUID id) throws IOException {
-        Task task = data.tasks.get(id);
-        if (task == null) throw new IOException("Задача не найдена: " + id);
-        return task;
-    }
 }

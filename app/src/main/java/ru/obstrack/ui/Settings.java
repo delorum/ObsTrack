@@ -15,11 +15,12 @@ import ru.obstrack.core.Trigger;
 public final class Settings {
     private Settings() {}
 
-    public static View create(Context context, String folder, Board board, Runnable back, Runnable pick,
+    public static View create(Context context, String folder, Board board, Runnable back, Runnable pick, Runnable synchronize,
                               Consumer<List<String>> locations, Consumer<Trigger> edit) {
         var form = new Form(context, "Настройки", back);
         Form.add(form.body, Ui.action(context, folder == null ? "Выбрать хранилище Obsidian"
                 : "Хранилище · " + folder, pick));
+        if (folder != null) Form.add(form.body, Ui.action(context, "Синхронизация", synchronize));
         if (board == null) return form.root;
 
         var places = Ui.row(context);

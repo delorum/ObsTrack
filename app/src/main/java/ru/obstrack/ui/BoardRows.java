@@ -17,20 +17,21 @@ import java.util.List;
 import java.util.UUID;
 
 import ru.obstrack.R;
+import ru.obstrack.core.Board.Card;
 import ru.obstrack.core.Task;
 
 final class BoardRows extends RecyclerView.Adapter<BoardRows.Holder> {
     interface Actions {
-        void toggle(Task task);
-        void edit(Task task);
+        void toggle(Card task);
+        void edit(Card task);
         boolean startDrag(RecyclerView.ViewHolder holder);
-        void primaryAction(Task task);
-        void statusMenu(Task task);
+        void primaryAction(Card task);
+        void statusMenu(Card task);
         void toggleClosed();
     }
 
-    record Row(Task task, String label, boolean urgent, boolean expanded, boolean statusLocked, boolean backlog, int type) {
-        static Row task(Task task, String hint, boolean urgent, boolean expanded, boolean statusLocked, boolean backlog) {
+    record Row(Card task, String label, boolean urgent, boolean expanded, boolean statusLocked, boolean backlog, int type) {
+        static Row task(Card task, String hint, boolean urgent, boolean expanded, boolean statusLocked, boolean backlog) {
             return new Row(task, hint, urgent, expanded, statusLocked, backlog, 0);
         }
         static Row heading(String title, boolean expanded) { return new Row(null, title, false, expanded, false, false, 1); }
@@ -53,7 +54,12 @@ final class BoardRows extends RecyclerView.Adapter<BoardRows.Holder> {
     @Override public void onBindViewHolder(Holder holder, int position) { holder.bind(items.get(position)); }
 
     Task taskAt(int position) {
-        return position < 0 || position >= items.size() ? null : items.get(position).task;
+        if (position < 0 || position >= items.size()) return null;
+        return body(items.get(position));
+    }
+
+    private static Task body(Row row) {
+        return row.task == null ? null : row.task.task();
     }
 
     void replace(List<Row> rows) {
@@ -73,7 +79,7 @@ final class BoardRows extends RecyclerView.Adapter<BoardRows.Holder> {
         changes.dispatchUpdatesTo(this);
     }
 
-    List<Task> taskOrder() { return items.stream().map(Row::task).collect(toList()); }
+    List<Task> taskOrder() { return items.stream().map(BoardRows::body).collect(toList()); }
 
     void append(List<Row> rows) {
         int start = items.size();
@@ -165,7 +171,7 @@ final class BoardRows extends RecyclerView.Adapter<BoardRows.Holder> {
                 }
                 return;
             }
-            Task task = row.task;
+            Card task = row.task;
             title.setText(task.title());
             title.setTypeface(null, row.urgent ? Typeface.BOLD : Typeface.NORMAL);
             title.setTextColor(row.urgent ? Ui.RED : Ui.TEXT);
@@ -185,10 +191,10 @@ final class BoardRows extends RecyclerView.Adapter<BoardRows.Holder> {
                         ? "Отметить сделанным" : "Отметить несделанным");
             }
             details.setVisibility(row.expanded ? View.VISIBLE : View.GONE);
-            if (row.expanded) {
+            if (row.expanded && task.task() != null) {
                 var parts = new ArrayList<String>();
-                if (!task.details().isBlank()) parts.add(task.details());
-                if (!task.motivation().isBlank()) parts.add("Зачем: " + task.motivation());
+                if (!task.task().details().isBlank()) parts.add(task.task().details());
+                if (!task.task().motivation().isBlank()) parts.add("Зачем: " + task.task().motivation());
                 if (parts.isEmpty()) parts.add("Подробностей пока нет");
                 details.setText(String.join("\n\n", parts));
             }

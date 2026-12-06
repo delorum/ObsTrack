@@ -15,6 +15,7 @@ final class VaultEdit {
     private final Map<UUID, Task> changed = new LinkedHashMap<>();
     private final Map<UUID, Trigger> triggers = new LinkedHashMap<>();
     private final Map<LocalDate, List<UUID>> plans = new LinkedHashMap<>();
+    private final java.util.Set<LocalDate> expiredPlans = new java.util.HashSet<>();
     private final Map<LocalDate, List<UUID>> results = new LinkedHashMap<>();
     private final List<Journal.Change> writes = new ArrayList<>();
     private List<UUID> backlog;
@@ -40,7 +41,7 @@ final class VaultEdit {
             for (UUID id : before) if (!after.contains(id)) backlink(id, relation, updated.id(), false);
             for (UUID id : after) if (!before.contains(id)) backlink(id, relation, updated.id(), true);
             if (old != null && !old.title().equals(updated.title()))
-                for (UUID id : after) changed.put(id, task(id));
+                for (UUID id : after) if (!changed.containsKey(id)) changed.put(id, data.loadTask(id));
         }
 
         boolean wasOpen = old != null && old.status() == Task.Status.OPEN;
@@ -63,17 +64,28 @@ final class VaultEdit {
         return list.add(id);
     }
 
-    void deletePlansBefore(LocalDate today) {
+    void deletePlansBefore(LocalDate today) throws IOException {
         for (LocalDate day : data.plans.keySet()) {
-            if (day.isBefore(today)) plans.put(day, List.of());
+            if (day.isBefore(today)) {
+                data.readExpiredPlan(day);
+                expiredPlans.add(day);
+                plans.put(day, List.of());
+            }
         }
     }
 
-    void refreshDayAliases(LocalDate date) {
-        for (String path : List.of(Paths.plan(date), Paths.results(date))) {
-            String content = data.raw.get(path);
-            if (content != null) write(path, Markdown.refreshIndexAliases(content, this::task));
+    void refreshDayAliases(LocalDate date, LocalDate today) throws IOException {
+        if (!date.isBefore(today)) {
+            data.readPlan(date);
+            refreshAliases(Paths.plan(date));
         }
+        data.readResults(date);
+        refreshAliases(Paths.results(date));
+    }
+
+    private void refreshAliases(String path) {
+        String content = data.raw.get(path);
+        if (content != null) write(path, Markdown.refreshIndexAliases(content, this::title));
     }
 
     void move(UUID id, UUID target, LocalDate date) {
@@ -87,6 +99,8 @@ final class VaultEdit {
 
     void locations(List<String> values) throws IOException {
         locations = List.copyOf(values);
+        for (var entry : data.closedIndex.values())
+            if (!locations.contains(entry.location())) data.loadTask(entry.id());
         for (Task task : data.tasks.values())
             if (!locations.contains(task.location()))
                 put(task.edit(task.title(), task.details(), task.motivation(), task.due(), task.after(),
@@ -101,19 +115,27 @@ final class VaultEdit {
     void trigger(UUID id, Trigger value) { triggers.put(id, value); }
 
     void commit() throws IOException {
+        for (LocalDate day : plans.keySet())
+            if (!expiredPlans.contains(day)) data.readPlan(day);
+        for (LocalDate day : results.keySet()) data.readResults(day);
+        if (!plans.isEmpty()) {
+            var index = new java.util.TreeMap<>(data.plans);
+            update(index, plans);
+            write(Paths.PLANS, PlanIndex.write(index));
+        }
         var closedIndex = updatedClosedIndex();
         if (closedIndex != null) write(Paths.CLOSED, ClosedIndex.write(closedIndex));
-        changed.values().forEach(task -> write(Paths.task(task), Markdown.task(task, this::task)));
+        changed.values().forEach(task -> write(Paths.task(task), Markdown.task(task, this::title)));
         triggers.forEach((id, value) -> write(Paths.trigger(id), value == null ? null : Markdown.trigger(value)));
-        if (backlog != null) write(Paths.BACKLOG, Markdown.index(VaultData.BACKLOG_HEADING, backlog, this::task));
+        if (backlog != null) write(Paths.BACKLOG, Markdown.index(VaultData.BACKLOG_HEADING, backlog, this::title));
         if (locations != null) write(Paths.LOCATIONS, Markdown.locations(locations));
         plans.forEach((date, ids) -> write(Paths.plan(date), ids.isEmpty() ? null
-                : Markdown.index(VaultData.PLAN_HEADING, ids, this::task)));
+                : Markdown.index(VaultData.PLAN_HEADING, ids, this::title)));
         results.forEach((date, ids) -> write(Paths.results(date), ids.isEmpty() ? null
-                : Markdown.index(VaultData.RESULT_HEADING, ids, this::task)));
+                : Markdown.index(VaultData.RESULT_HEADING, ids, this::title)));
         journal.commit(writes);
         data.tasks.putAll(changed);
-        if (closedIndex != null) data.closedIndex = Map.copyOf(closedIndex);
+        if (closedIndex != null) data.setClosedIndex(closedIndex);
         triggers.forEach((id, value) -> {
             if (value == null) data.triggers.remove(id);
             else data.triggers.put(id, value);
@@ -123,7 +145,6 @@ final class VaultEdit {
         update(data.plans, plans);
         update(data.results, results);
         for (Journal.Change write : writes) {
-            data.taskRevisions.remove(write.path());
             if (write.after() == null) data.raw.remove(write.path());
             else data.raw.put(write.path(), write.after());
         }
@@ -163,9 +184,14 @@ final class VaultEdit {
     }
 
     private void backlink(UUID other, Task.Relation relation, UUID id, boolean add) throws IOException {
-        Task target = task(other);
-        if (target == null) throw new IOException("Связанная задача больше не существует: " + other);
+        Task target = changed.get(other);
+        if (target == null) target = data.loadTask(other);
         changed.put(other, target.relate(relation.reverse(), id, add));
+    }
+
+    private String title(UUID id) {
+        Task updated = changed.get(id);
+        return updated == null ? data.title(id) : updated.title();
     }
 
     private Task task(UUID id) { return changed.getOrDefault(id, data.tasks.get(id)); }

@@ -17,10 +17,12 @@ import androidx.core.view.WindowInsetsCompat;
 
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
+import java.util.UUID;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 import ru.obstrack.core.Board;
+import ru.obstrack.core.Board.Card;
 import ru.obstrack.core.Task;
 import ru.obstrack.core.TrackRepository;
 import ru.obstrack.core.Trigger;
@@ -102,7 +104,7 @@ public final class MainActivity extends AppCompatActivity implements BoardScreen
         if (busy) return;
         String folder = vault == null ? null : DocumentsContract.getTreeDocumentId(vault);
         show(Page.SETTINGS, Settings.create(this, folder, board, this::showBoard,
-                () -> picker.launch(vault),
+                () -> picker.launch(vault), () -> load(vault, false, true),
                 values -> mutate(repo -> repo.locations(values), this::settings), this::editTrigger));
     }
 
@@ -111,16 +113,20 @@ public final class MainActivity extends AppCompatActivity implements BoardScreen
     }
 
     private void load(Uri selected, boolean returnToday) {
-        if (busy) return;
+        load(selected, returnToday, false);
+    }
+
+    private void load(Uri selected, boolean returnToday, boolean synchronize) {
+        if (busy || selected == null) return;
         boolean sameVault = selected.equals(vault);
-        var previous = sameVault ? repository : null;
         setBusy(true);
         var now = OffsetDateTime.now();
         io.execute(() -> {
             try {
                 var store = new SafStorage(getContentResolver(), selected);
                 var next = new TrackRepository(store, new RecoveryBuffer(getFilesDir(), selected.toString()));
-                next.open(previous);
+                if (synchronize) next.synchronize(now.toLocalDate());
+                else next.open();
                 var changes = next.refresh(now);
                 var snapshot = next.board(now.toLocalDate());
                 runOnUiThread(() -> {
@@ -138,6 +144,7 @@ public final class MainActivity extends AppCompatActivity implements BoardScreen
                     screen.board(snapshot, returnToday);
                     showBoard();
                     notifyRefresh(changes);
+                    if (synchronize) Toast.makeText(this, "Синхронизация завершена", Toast.LENGTH_SHORT).show();
                 });
             } catch (Exception error) {
                 runOnUiThread(() -> {
@@ -145,6 +152,7 @@ public final class MainActivity extends AppCompatActivity implements BoardScreen
                     setBusy(false);
                     if (sameVault || board == null) {
                         vault = selected;
+                        getPreferences(MODE_PRIVATE).edit().putString(VAULT, selected.toString()).apply();
                         repository = null;
                         board = null;
                         settings();
@@ -155,8 +163,20 @@ public final class MainActivity extends AppCompatActivity implements BoardScreen
         });
     }
 
-    @Override public void edit(Task task, LocalDate openedDay) {
+    @Override public void edit(Card card, LocalDate openedDay) {
         if (busy || board == null) return;
+        if (card != null && card.task() == null) {
+            loadDetails(card, () -> openEditor(board.task(card.id()), openedDay));
+        } else {
+            openEditor(card == null ? null : card.task(), openedDay);
+        }
+    }
+
+    @Override public void loadDetails(Card card, Runnable ready) {
+        mutate(repo -> repo.task(card.id()), ready);
+    }
+
+    private void openEditor(Task task, LocalDate openedDay) {
         LocalDate today = LocalDate.now();
         LocalDate planned = null;
         if (task == null) {
@@ -178,9 +198,9 @@ public final class MainActivity extends AppCompatActivity implements BoardScreen
         show(Page.TRIGGER, editor.view());
     }
 
-    @Override public void status(Task task, Task.Status status) {
+    @Override public void status(UUID id, Task.Status status) {
         var now = OffsetDateTime.now();
-        mutate(repo -> repo.status(task.id(), status, now.toLocalDate(), now), null);
+        mutate(repo -> repo.status(id, status, now.toLocalDate(), now), null);
     }
 
     @Override public void schedule(Task task, LocalDate date, boolean add) {
@@ -189,17 +209,7 @@ public final class MainActivity extends AppCompatActivity implements BoardScreen
     }
 
     @Override public void openDay(LocalDate date) {
-        var repo = repository;
-        if (date == null || repo == null) return;
-        io.execute(() -> {
-            try {
-                repo.openDay(date);
-            } catch (Exception error) {
-                runOnUiThread(() -> {
-                    if (!isDestroyed() && repository == repo) showError(error);
-                });
-            }
-        });
+        if (date != null) mutate(repo -> repo.openDay(date, LocalDate.now()), null);
     }
 
     @Override public void move(Task task, Task target, LocalDate date) {

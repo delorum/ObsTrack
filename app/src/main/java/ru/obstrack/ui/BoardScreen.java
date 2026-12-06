@@ -30,12 +30,14 @@ import java.util.concurrent.Executor;
 
 import ru.obstrack.R;
 import ru.obstrack.core.Board;
+import ru.obstrack.core.Board.Card;
 import ru.obstrack.core.Task;
 
 public final class BoardScreen implements BoardRows.Actions {
     public interface Actions {
-        void edit(Task task, LocalDate openedDay);
-        void status(Task task, Task.Status status);
+        void edit(Card task, LocalDate openedDay);
+        void loadDetails(Card task, Runnable ready);
+        void status(UUID id, Task.Status status);
         void schedule(Task task, LocalDate date, boolean add);
         void openDay(LocalDate date);
         void move(Task task, Task target, LocalDate date);
@@ -197,7 +199,7 @@ public final class BoardScreen implements BoardRows.Actions {
             day = value.today();
             displayMode();
         } else {
-            if (backlog) render();
+            render();
             updateSearch(false);
         }
     }
@@ -310,7 +312,12 @@ public final class BoardScreen implements BoardRows.Actions {
             if (!view.finished().isEmpty()) {
                 String heading = view.past() ? "Решено" : "Завершено";
                 items.add(BoardRows.Row.heading(heading + " · " + view.finished().size(), closedExpanded));
-                if (closedExpanded) for (Task task : view.finished()) items.add(row(task, false));
+                if (closedExpanded) for (Card task : view.finished()) {
+                    String hint = task.location().equals(Task.ANYWHERE) ? task.status().label
+                            : task.location() + " · " + task.status().label;
+                    items.add(BoardRows.Row.task(task, hint, false, expanded.contains(task.id()) && task.task() != null,
+                            task.deadlinePassed(board.today()), false));
+                }
             }
         }
         rows.replace(items);
@@ -334,16 +341,24 @@ public final class BoardScreen implements BoardRows.Actions {
                 hints.add("В плане: " + String.join(", ", names) + (dates.size() > 2 ? " +" + (dates.size() - 2) : ""));
             }
         }
-        return BoardRows.Row.task(task, String.join(" · ", hints), urgent, expanded.contains(task.id()),
+        return BoardRows.Row.task(Card.from(task), String.join(" · ", hints), urgent, expanded.contains(task.id()),
                 task.deadlinePassed(board.today()), withPlans);
     }
 
-    @Override public void toggle(Task task) {
+    @Override public void toggle(Card task) {
+        if (busy) return;
+        if (task.task() == null) {
+            actions.loadDetails(task, () -> {
+                expanded.add(task.id());
+                rows.expand(task.id(), true);
+            });
+            return;
+        }
         if (!expanded.remove(task.id())) expanded.add(task.id());
         rows.expand(task.id(), expanded.contains(task.id()));
     }
 
-    @Override public void edit(Task task) { if (!busy) actions.edit(task, backlog ? null : day); }
+    @Override public void edit(Card task) { if (!busy) actions.edit(task, backlog ? null : day); }
 
     @Override public boolean startDrag(RecyclerView.ViewHolder holder) {
         Task task = rows.taskAt(holder.getAdapterPosition());
@@ -353,21 +368,21 @@ public final class BoardScreen implements BoardRows.Actions {
         return true;
     }
 
-    @Override public void primaryAction(Task task) {
+    @Override public void primaryAction(Card task) {
         if (busy) return;
         var today = LocalDate.now();
-        if (backlog) choosePlanDate(task);
+        if (backlog) choosePlanDate(task.task());
         else if (!task.deadlinePassed(today))
-            actions.status(task, task.status() == Task.Status.OPEN ? Task.Status.DONE : Task.Status.OPEN);
+            actions.status(task.id(), task.status() == Task.Status.OPEN ? Task.Status.DONE : Task.Status.OPEN);
     }
 
-    @Override public void statusMenu(Task task) {
+    @Override public void statusMenu(Card task) {
         if (busy || backlog || task.deadlinePassed(LocalDate.now())) return;
         if (task.status() != Task.Status.OPEN) {
-            Dialogs.menu(context, new String[]{"Не сделано"}, index -> actions.status(task, Task.Status.OPEN));
+            Dialogs.menu(context, new String[]{"Не сделано"}, index -> actions.status(task.id(), Task.Status.OPEN));
         } else {
             Dialogs.menu(context, new String[]{"Сделано", "Отменено"}, index ->
-                    actions.status(task, index == 0 ? Task.Status.DONE : Task.Status.CANCELLED));
+                    actions.status(task.id(), index == 0 ? Task.Status.DONE : Task.Status.CANCELLED));
         }
     }
 
@@ -392,8 +407,8 @@ public final class BoardScreen implements BoardRows.Actions {
                     });
         } else {
             Dialogs.menu(context, new String[]{"Сделано", "Отменено", "В начало списка", "Вернуть в бэклог"}, index -> {
-                if (index == 0) actions.status(task, Task.Status.DONE);
-                if (index == 1) actions.status(task, Task.Status.CANCELLED);
+                if (index == 0) actions.status(task.id(), Task.Status.DONE);
+                if (index == 1) actions.status(task.id(), Task.Status.CANCELLED);
                 if (index == 2) actions.move(task, null, day);
                 if (index == 3) actions.schedule(task, day, false);
             });

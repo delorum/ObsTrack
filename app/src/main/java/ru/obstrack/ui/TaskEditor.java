@@ -179,7 +179,7 @@ public final class TaskEditor {
             Form.add(linkPanel, caption);
             for (UUID other : ids) {
                 var row = Ui.row(context);
-                Task task = board.task(other);
+                Board.Card task = board.card(other);
                 Ui.add(row, Ui.label(context, task == null ? other.toString() : task.title(), 15), 0, Ui.WRAP, 1);
                 Ui.icon(row, Ui.icon(context, R.drawable.ic_clear, "Убрать связь", () -> {
                     ids.remove(other);
@@ -205,7 +205,7 @@ public final class TaskEditor {
         var refresh = (java.util.function.Consumer<String>) text -> {
             results.removeAllViews();
             var linked = java.util.Set.copyOf(links.getOrDefault(type, List.of()));
-            for (Task target : board.searchLinks(text, id, linked)) {
+            for (Board.Card target : board.searchLinks(text, id, linked)) {
                 String label = target.status() == Task.Status.OPEN
                         ? target.title() : target.title() + " · " + target.status().label;
                 results.addView(Ui.action(context, label, () -> {

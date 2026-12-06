@@ -20,7 +20,9 @@ import static android.provider.DocumentsContract.Document.*;
 
 /** Document-tree access. Directory listings are cached for the lifetime of a repository load. */
 public final class SafStorage implements Storage {
-    private record Entry(String id, Kind kind, String revision) {}
+    private static final String EXTERNAL_STORAGE = "com.android.externalstorage.documents";
+
+    private record Entry(String id, Kind kind) {}
     private final Map<String, Map<String, Entry>> directories = new HashMap<>();
     private final ContentResolver resolver;
     private final Uri tree;
@@ -29,7 +31,7 @@ public final class SafStorage implements Storage {
     public SafStorage(ContentResolver resolver, Uri tree) {
         this.resolver = resolver;
         this.tree = tree;
-        root = new Entry(DocumentsContract.getTreeDocumentId(tree), Kind.DIRECTORY, null);
+        root = new Entry(DocumentsContract.getTreeDocumentId(tree), Kind.DIRECTORY);
     }
 
     @Override public Map<String, Kind> children(String path) throws IOException {
@@ -43,22 +45,32 @@ public final class SafStorage implements Storage {
 
     @Override public void mkdirs(String path) throws IOException { directory(path); }
 
-    @Override public String revision(String path) throws IOException {
-        var entry = resolve(path);
-        return entry == null ? null : entry.revision;
-    }
-
     @Override public String read(String path) throws IOException {
+        if (EXTERNAL_STORAGE.equals(tree.getAuthority()) && root.id.contains(":")) {
+            // Android's external-storage provider uses volume:relative/path as its document ID.
+            String id = root.id + (root.id.endsWith(":") ? "" : "/") + path;
+            try {
+                return readDocument(DocumentsContract.buildDocumentUriUsingTree(tree, id), path);
+            } catch (FileNotFoundException | IllegalArgumentException missing) {
+                // The provider may reject a missing document ID before opening it.
+            }
+        }
         Entry entry = resolve(path);
         if (entry == null) return null;
         if (entry.kind != Kind.FILE) throw new IOException("Ожидается файл: " + path);
-        try (var stream = resolver.openInputStream(uri(entry))) {
-            if (stream == null) throw new IOException("Не удалось открыть: " + path);
-            return new String(stream.readAllBytes(), StandardCharsets.UTF_8);
+        try {
+            return readDocument(uri(entry), path);
         } catch (FileNotFoundException e) {
             directories.remove(parent(path));
             if (resolve(path) == null) return null;
             throw new IOException("Не удалось прочитать: " + path, e);
+        }
+    }
+
+    private String readDocument(Uri document, String path) throws IOException {
+        try (var stream = resolver.openInputStream(document)) {
+            if (stream == null) throw new IOException("Не удалось открыть: " + path);
+            return new String(stream.readAllBytes(), StandardCharsets.UTF_8);
         }
     }
 
@@ -117,7 +129,7 @@ public final class SafStorage implements Storage {
                 throw new IOException("Провайдер изменил имя документа: " + parent + "/" + name);
             }
         }
-        var result = new Entry(DocumentsContract.getDocumentId(document), kind, null);
+        var result = new Entry(DocumentsContract.getDocumentId(document), kind);
         directories.get(parent).put(name, result);
         return result;
     }
@@ -137,29 +149,17 @@ public final class SafStorage implements Storage {
         var result = new LinkedHashMap<String, Entry>();
         Uri children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, entry.id);
         try (Cursor cursor = resolver.query(children,
-                new String[]{COLUMN_DOCUMENT_ID, COLUMN_DISPLAY_NAME, COLUMN_MIME_TYPE, COLUMN_LAST_MODIFIED, COLUMN_SIZE}, null, null, null)) {
+                new String[]{COLUMN_DOCUMENT_ID, COLUMN_DISPLAY_NAME, COLUMN_MIME_TYPE}, null, null, null)) {
             if (cursor == null) throw new IOException("Не удалось открыть папку: " + path);
-            int modifiedColumn = cursor.getColumnIndex(COLUMN_LAST_MODIFIED);
-            int sizeColumn = cursor.getColumnIndex(COLUMN_SIZE);
             while (cursor.moveToNext()) {
                 String name = cursor.getString(1);
                 Kind kind = MIME_TYPE_DIR.equals(cursor.getString(2)) ? Kind.DIRECTORY : Kind.FILE;
-                String revision = kind == Kind.FILE
-                        ? revision(cursor, modifiedColumn, sizeColumn) : null;
-                if (result.put(name, new Entry(cursor.getString(0), kind, revision)) != null)
+                if (result.put(name, new Entry(cursor.getString(0), kind)) != null)
                     throw new IOException("Повторяющееся имя: " + path + "/" + name);
             }
         }
         directories.put(path, result);
         return result;
-    }
-
-    private static String revision(Cursor cursor, int modifiedColumn, int sizeColumn) {
-        if (modifiedColumn < 0 || sizeColumn < 0 || cursor.isNull(modifiedColumn) || cursor.isNull(sizeColumn))
-            return null;
-        long modified = cursor.getLong(modifiedColumn);
-        long size = cursor.getLong(sizeColumn);
-        return modified > 0 && size >= 0 ? modified + ":" + size + ":" + cursor.getString(0) : null;
     }
 
     private Uri uri(Entry entry) { return DocumentsContract.buildDocumentUriUsingTree(tree, entry.id); }

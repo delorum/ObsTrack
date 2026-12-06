@@ -11,6 +11,7 @@ final class Paths {
     static final String TRIGGERS = ROOT + "/Триггеры";
     static final String DAYS = ROOT + "/Хроника";
     static final String BACKLOG = ROOT + "/Бэклог.md";
+    static final String PLANS = ROOT + "/Планы.md";
     static final String CLOSED = ROOT + "/Завершенные.md";
     static final String LOCATIONS = ROOT + "/Местоположения.md";
     static final String SCHEMA = ROOT + "/Формат.md";

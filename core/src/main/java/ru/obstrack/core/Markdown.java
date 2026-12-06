@@ -31,7 +31,7 @@ final class Markdown {
 
     private Markdown() {}
 
-    static String task(Task task, Function<UUID, Task> lookup) {
+    static String task(Task task, Function<UUID, String> title) {
         var meta = new LinkedHashMap<String, Object>();
         meta.put("title", task.title());
         meta.put("status", task.status().name());
@@ -44,7 +44,7 @@ final class Markdown {
         put(meta, "trigger", task.trigger());
         for (var relation : Task.Relation.values()) {
             if (!task.linked(relation).isEmpty())
-                meta.put(relation.key, task.linked(relation).stream().map(lookup).map(Markdown::wiki).collect(toList()));
+                meta.put(relation.key, task.linked(relation).stream().map(id -> wiki(id, title.apply(id))).collect(toList()));
         }
         var body = new StringBuilder();
         section(body, DETAILS, "Подробности", task.details());
@@ -133,9 +133,9 @@ final class Markdown {
                 doc.optional("deadline_days", Integer::parseInt), details, motivation);
     }
 
-    static String index(String heading, List<UUID> ids, Function<UUID, Task> lookup) {
+    static String index(String heading, List<UUID> ids, Function<UUID, String> title) {
         var out = new StringBuilder("# ").append(heading).append("\n\n");
-        ids.forEach(id -> out.append("- ").append(wiki(lookup.apply(id))).append('\n'));
+        ids.forEach(id -> out.append("- ").append(wiki(id, title.apply(id))).append('\n'));
         return out.toString();
     }
 
@@ -144,12 +144,13 @@ final class Markdown {
         return lines.stream().map(Markdown::link).collect(toList());
     }
 
-    static String refreshIndexAliases(String input, Function<UUID, Task> lookup) {
+    static String refreshIndexAliases(String input, Function<UUID, String> title) {
         Matcher entries = INDEX_LINK.matcher(input);
         var output = new StringBuffer();
         while (entries.find()) {
             String oldLink = entries.group(1);
-            String currentLink = wiki(lookup.apply(link(oldLink)));
+            UUID id = link(oldLink);
+            String currentLink = wiki(id, title.apply(id));
             if (!oldLink.equals(currentLink))
                 entries.appendReplacement(output, Matcher.quoteReplacement("- " + currentLink));
         }
@@ -187,10 +188,6 @@ final class Markdown {
         if (!match.group(1).equals(Paths.TASKS + "/" + id.toString().substring(0, 2) + "/" + id))
             throw new IllegalArgumentException("Некорректный путь ссылки: " + text);
         return id;
-    }
-
-    private static String wiki(Task task) {
-        return wiki(task.id(), task.title());
     }
 
     static String wiki(UUID id, String title) {
