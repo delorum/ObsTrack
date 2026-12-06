@@ -244,6 +244,11 @@ public final class MainActivity extends AppCompatActivity implements BoardScreen
                 Toast.makeText(this, add ? "В плане на " + date : "Убрано из плана", Toast.LENGTH_SHORT).show());
     }
 
+    @Override public void reschedule(Card task, LocalDate from, LocalDate to) {
+        mutate(repo -> repo.reschedule(task.id(), from, to, OffsetDateTime.now()), () ->
+                Toast.makeText(this, "В плане на " + to, Toast.LENGTH_SHORT).show());
+    }
+
     @Override public void openDay(LocalDate date) {
         if (date != null) mutate(repo -> repo.openDay(date, LocalDate.now()), null);
     }

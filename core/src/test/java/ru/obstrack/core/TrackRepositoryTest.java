@@ -475,6 +475,24 @@ public final class TrackRepositoryTest {
         assertTrue(closed(TODAY).isEmpty());
     }
 
+    @Test public void rescheduleMovesOnlyTheSelectedPlanAndHonorsDeadline() throws Exception {
+        LocalDate target = TODAY.plusDays(2);
+        LocalDate other = TODAY.plusDays(1);
+        Task task = create("Перенос", Task.ANYWHERE, target, null);
+        repo.schedule(task.id(), TODAY, true, NOW);
+        repo.schedule(task.id(), other, true, NOW);
+
+        assertThrows(IOException.class, () -> repo.reschedule(task.id(), TODAY, TODAY.minusDays(1), NOW));
+        assertThrows(IOException.class, () -> repo.reschedule(task.id(), TODAY, target.plusDays(1), NOW));
+        assertEquals(List.of(task.id()), ids(board().planned(TODAY)));
+
+        repo.reschedule(task.id(), TODAY, target, NOW.plusMinutes(1));
+        reopen();
+        assertNull(vault.read(Paths.plan(TODAY)));
+        assertEquals(List.of(other, target), board().upcoming(task.id()));
+        assertEquals("Задача запланирована на " + target, repo.task(task.id()).comments().get(0).text());
+    }
+
     @Test public void editorUsesTheOpenedPlanAndMovesOrClearsOnlyThatDate() throws Exception {
         Task task = create("Запланированная");
         LocalDate tomorrow = TODAY.plusDays(1);

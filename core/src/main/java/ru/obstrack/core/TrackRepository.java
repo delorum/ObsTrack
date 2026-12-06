@@ -125,6 +125,12 @@ public final class TrackRepository {
         edit.commit();
     }
 
+    public void reschedule(UUID id, LocalDate from, LocalDate to, OffsetDateTime now) throws IOException {
+        Task current = task(id);
+        if (current.status() != Task.Status.OPEN) throw new IOException("Задача уже закрыта");
+        save(current, current, from, to, now);
+    }
+
     public void openDay(LocalDate date, LocalDate today) throws IOException {
         var edit = new VaultEdit(data, journal);
         edit.refreshDayAliases(date, today);

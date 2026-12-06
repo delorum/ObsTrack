@@ -39,6 +39,7 @@ public final class BoardScreen implements BoardRows.Actions {
         void loadDetails(Card task, Runnable ready);
         void status(UUID id, Task.Status status);
         void schedule(Card task, LocalDate date, boolean add);
+        void reschedule(Card task, LocalDate from, LocalDate to);
         void openDay(LocalDate date);
         void move(Card task, Card target, LocalDate date);
         void refresh();
@@ -417,12 +418,18 @@ public final class BoardScreen implements BoardRows.Actions {
                         if (index == 2) actions.move(task, null, null);
                     });
         } else {
-            Dialogs.menu(context, new String[]{"Сделано", "Отменено", "В начало списка", "Вернуть в бэклог"}, index -> {
-                if (index == 0) actions.status(task.id(), Task.Status.DONE);
-                if (index == 1) actions.status(task.id(), Task.Status.CANCELLED);
-                if (index == 2) actions.move(task, null, day);
-                if (index == 3) actions.schedule(task, day, false);
-            });
+            LocalDate from = day;
+            Dialogs.menu(context, new String[]{"Сделано", "Отменено", "В начало списка", "В другой день", "Вернуть в бэклог"},
+                    index -> {
+                        if (index == 0) actions.status(task.id(), Task.Status.DONE);
+                        if (index == 1) actions.status(task.id(), Task.Status.CANCELLED);
+                        if (index == 2) actions.move(task, null, from);
+                        if (index == 3) CalendarDialog.show(context, from, false, board, LocalDate.now(), task.due(),
+                                date -> {
+                                    if (!from.equals(date)) actions.reschedule(task, from, date);
+                                });
+                        if (index == 4) actions.schedule(task, from, false);
+                    });
         }
     }
 
