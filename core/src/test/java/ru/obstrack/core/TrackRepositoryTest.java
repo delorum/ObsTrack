@@ -256,13 +256,13 @@ public final class TrackRepositoryTest {
             repo.refresh(creation);
             var first = repo.task(trigger.occurrence(TODAY));
             assertEquals(creation, first.created());
-            assertEquals(createdOn.plusDays(2), first.after());
+            assertEquals(createdOn.plusDays(1), first.after());
             assertTrue(repo.board(first.after()).searchBacklog(first.title(), Set.of(), false).isEmpty());
             assertEquals(List.of(first.id()),
                     ids(repo.board(first.after().plusDays(1)).searchBacklog(first.title(), Set.of(), false)));
 
             var changed = new Trigger(id, trigger.title(), "Дача", mode, Trigger.Unit.DAYS,
-                    7, TODAY, null, 0, "", "");
+                    7, TODAY, null, 1, "", "");
             repo.saveTrigger(changed);
             repo.status(first.id(), Task.Status.DONE, createdOn, creation);
             var nextCreation = creation.plusDays(9);
@@ -270,8 +270,27 @@ public final class TrackRepositoryTest {
             LocalDate nextSlot = mode == Trigger.Mode.CALENDAR ? TODAY.plusDays(7) : createdOn.plusDays(7);
             var next = repo.task(changed.occurrence(nextSlot));
             assertEquals(nextCreation.toLocalDate(), next.after());
+            assertTrue(repo.board(nextCreation.toLocalDate()).searchBacklog(next.title(), Set.of(), false).isEmpty());
+            assertEquals(List.of(next.id()),
+                    ids(repo.board(nextCreation.toLocalDate().plusDays(1)).searchBacklog(next.title(), Set.of(), false)));
             assertEquals(first.after(), repo.task(first.id()).after());
         }
+    }
+
+    @Test public void zeroAndBlankTriggerDelaysShowTasksOnCreationDay() throws Exception {
+        var zero = new Trigger(UUID.randomUUID(), "Нулевой отступ", Task.ANYWHERE, Trigger.Mode.CALENDAR,
+                Trigger.Unit.DAYS, 1, TODAY, null, 0, "", "");
+        var blank = new Trigger(UUID.randomUUID(), "Пустой отступ", Task.ANYWHERE, Trigger.Mode.CALENDAR,
+                Trigger.Unit.DAYS, 1, TODAY, null);
+        repo.saveTrigger(zero);
+        repo.saveTrigger(blank);
+        reopen();
+        repo.refresh(NOW);
+        var zeroId = zero.occurrence(TODAY);
+        var blankId = blank.occurrence(TODAY);
+        assertNull(repo.task(zeroId).after());
+        assertNull(repo.task(blankId).after());
+        assertEquals(Set.of(zeroId, blankId), Set.copyOf(ids(board().searchBacklog("", Set.of(), false))));
     }
 
     @Test public void initialVaultStartsWithoutTriggersAndRejectsForeignFiles() throws Exception {

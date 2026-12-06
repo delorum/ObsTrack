@@ -79,7 +79,7 @@ public final class TriggerEditor {
         after = form.field("Сделать после, дней", trigger == null || trigger.afterDays() == null
                 ? "" : trigger.afterDays().toString(), false);
         after.input().setInputType(InputType.TYPE_CLASS_NUMBER);
-        after.layout().setHelperText("От даты создания. 0 — показать в бэклоге завтра.");
+        after.layout().setHelperText("От даты создания. 0 — показать сразу, 1 — завтра.");
         details = form.field("Детали реализации", trigger == null ? "" : trigger.details(), true);
         motivation = form.field("Зачем делать", trigger == null ? "" : trigger.motivation(), true);
     }
