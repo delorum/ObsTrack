@@ -2,6 +2,7 @@ package ru.obstrack.core;
 
 import java.io.IOException;
 import java.time.LocalDate;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -168,11 +169,12 @@ final class VaultData {
         data.loadSettings();
         data.loadAllTasks(store);
         data.loadTriggers(store);
-        data.loadDays(store, Paths.DAYS, 0, today);
-        data.repairIndexes(journal);
+        var emptyChronicle = new ArrayList<String>();
+        data.loadDays(store, Paths.DAYS, 0, today, emptyChronicle);
+        data.repairIndexes(journal, emptyChronicle);
     }
 
-    private void repairIndexes(Journal journal) throws IOException {
+    private void repairIndexes(Journal journal, List<String> emptyChronicle) throws IOException {
         var changes = new LinkedHashMap<String, Journal.Change>();
         var open = new LinkedHashMap<UUID, BacklogIndex.Entry>();
         var closed = new LinkedHashMap<UUID, ClosedIndex.Entry>();
@@ -211,7 +213,7 @@ final class VaultData {
             repair(changes, path, raw.get(path), ids.isEmpty() ? null : Markdown.index(PLAN_HEADING, ids, this::title));
         }
         repair(changes, Paths.PLANS, store.read(Paths.PLANS), PlanIndex.write(activePlans));
-        journal.commit(List.copyOf(changes.values()));
+        journal.commit(List.copyOf(changes.values()), List.of(), emptyChronicle);
     }
 
     private static void repair(Map<String, Journal.Change> changes, String path, String before, String after) {
@@ -273,15 +275,18 @@ final class VaultData {
         }
     }
 
-    private void loadDays(Storage store, String parent, int level, LocalDate today) throws IOException {
+    private void loadDays(Storage store, String parent, int level, LocalDate today,
+                          List<String> emptyChronicle) throws IOException {
         String[] parts = {"[0-9]{4}", "[1-4]", "(0[1-9]|1[0-2])-[а-я]+", "[0-9]{4}-[0-9]{1,2}-неделя"};
-        for (var child : optionalChildren(store, parent).entrySet()) {
+        var entries = optionalChildren(store, parent);
+        if (level > 0 && entries.isEmpty()) emptyChronicle.add(parent);
+        for (var child : entries.entrySet()) {
             String name = child.getKey();
             String path = parent + "/" + name;
             if (child.getValue() != Storage.Kind.DIRECTORY) throw invalid(path, "ожидается папка хроники");
             if (level < parts.length) {
                 if (!name.matches(parts[level])) throw invalid(path, "неверное имя папки хроники");
-                loadDays(store, path, level + 1, today);
+                loadDays(store, path, level + 1, today, emptyChronicle);
             } else {
                 LocalDate date;
                 try {
@@ -291,13 +296,16 @@ final class VaultData {
                     throw invalid(path, "неверная дата");
                 }
                 if (!Paths.plan(date).startsWith(path + "/")) throw invalid(path, "дата в неверной папке");
-                scanDay(store, path, date, today);
+                scanDay(store, path, date, today, emptyChronicle);
             }
         }
     }
 
-    private void scanDay(Storage store, String parent, LocalDate date, LocalDate today) throws IOException {
-        for (var child : children(store, parent).entrySet()) {
+    private void scanDay(Storage store, String parent, LocalDate date, LocalDate today,
+                         List<String> emptyChronicle) throws IOException {
+        var entries = children(store, parent);
+        if (entries.isEmpty()) emptyChronicle.add(parent);
+        for (var child : entries.entrySet()) {
             String path = parent + "/" + child.getKey();
             if (child.getValue() != Storage.Kind.FILE) throw invalid(path, "ожидается Markdown-файл");
             switch (child.getKey()) {

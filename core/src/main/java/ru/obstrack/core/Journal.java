@@ -7,8 +7,11 @@ import com.google.gson.JsonParser;
 
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Objects;
+import java.util.Set;
+import java.util.TreeSet;
 
 /** Roll-forward journal. The buffer must live outside the synchronized vault. */
 public final class Journal {
@@ -21,7 +24,7 @@ public final class Journal {
     }
 
     record Change(String path, String before, String after) {}
-    private record Pending(List<Change> changes, List<String> directories) {}
+    private record Pending(List<Change> changes, List<String> directories, List<String> emptyDirectories) {}
     private final Storage storage;
     private final Buffer buffer;
 
@@ -51,14 +54,18 @@ public final class Journal {
         return true;
     }
 
-    void commit(List<Change> changes, List<String> directories) throws IOException {
-        if (changes.isEmpty() && directories.isEmpty()) return;
+    void commit(List<Change> changes, List<String> directories, List<String> emptyDirectories) throws IOException {
+        if (changes.isEmpty() && directories.isEmpty() && emptyDirectories.isEmpty()) return;
         if (buffer.read() != null) throw new IOException("Сначала восстановите незавершённую запись");
         for (var change : changes) requireBefore(change, storage.read(change.path));
-        var pending = new Pending(List.copyOf(changes), directories);
+        var pending = new Pending(List.copyOf(changes), directories, List.copyOf(emptyDirectories));
         buffer.progress(0);
         buffer.save(encode(pending));
         apply(pending, 0, false);
+    }
+
+    void commit(List<Change> changes, List<String> directories) throws IOException {
+        commit(changes, directories, List.of());
     }
 
     void commit(List<Change> changes) throws IOException { commit(changes, List.of()); }
@@ -78,7 +85,24 @@ public final class Journal {
             }
             buffer.progress(2 * i + 2);
         }
+        pruneChronicle(pending);
         buffer.clear();
+    }
+
+    private void pruneChronicle(Pending pending) throws IOException {
+        // Check descendants first so that removing a day can free up its parents.
+        var candidates = new TreeSet<String>(Comparator.comparingInt(String::length).reversed()
+                .thenComparing(Comparator.naturalOrder()));
+        for (String folder : pending.emptyDirectories) addChronicleParents(candidates, folder);
+        for (Change change : pending.changes)
+            if (change.after == null && change.path.startsWith(Paths.DAYS + "/"))
+                addChronicleParents(candidates, Paths.parent(change.path));
+        for (String folder : candidates) storage.deleteEmptyDirectory(folder);
+    }
+
+    private static void addChronicleParents(Set<String> candidates, String folder) {
+        while (folder.startsWith(Paths.DAYS + "/") && candidates.add(folder))
+            folder = Paths.parent(folder);
     }
 
     private static boolean isInterruptedWrite(Change change, String actual) {
@@ -111,6 +135,11 @@ public final class Journal {
         pending.directories.forEach(directories::add);
         document.add("changes", rows);
         document.add("directories", directories);
+        if (!pending.emptyDirectories.isEmpty()) {
+            var emptyDirectories = new JsonArray();
+            pending.emptyDirectories.forEach(emptyDirectories::add);
+            document.add("emptyDirectories", emptyDirectories);
+        }
         return document.toString();
     }
 
@@ -125,7 +154,10 @@ public final class Journal {
             }
             var directories = new ArrayList<String>();
             document.getAsJsonArray("directories").forEach(element -> directories.add(element.getAsString()));
-            return new Pending(changes, directories);
+            var emptyDirectories = new ArrayList<String>();
+            if (document.has("emptyDirectories"))
+                document.getAsJsonArray("emptyDirectories").forEach(element -> emptyDirectories.add(element.getAsString()));
+            return new Pending(changes, directories, emptyDirectories);
         } catch (RuntimeException error) {
             throw new IOException("Не удалось прочитать журнал восстановления", error);
         }

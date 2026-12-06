@@ -12,6 +12,7 @@ final class MemoryVault implements Storage, Journal.Buffer {
     final ArrayList<String> readFiles = new ArrayList<>();
     final ArrayList<String> written = new ArrayList<>();
     String failing;
+    String failingDirectory;
     String payload;
     int checkpoint;
 
@@ -53,6 +54,12 @@ final class MemoryVault implements Storage, Journal.Buffer {
         entries.remove(path);
         files.remove(path);
         written.add(path);
+    }
+
+    @Override public void deleteEmptyDirectory(String path) throws IOException {
+        if (entries.get(path) != Kind.DIRECTORY || !children(path).isEmpty()) return;
+        if (path.equals(failingDirectory)) throw new IOException("Сбой удаления папки");
+        entries.remove(path);
     }
 
     @Override public String read() { return payload; }

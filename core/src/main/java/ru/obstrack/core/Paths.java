@@ -32,7 +32,11 @@ final class Paths {
     static String plan(LocalDate date) { return day(date) + "/План.md"; }
     static String results(LocalDate date) { return day(date) + "/Итоги.md"; }
 
-    private static String day(LocalDate date) {
+    static String parent(String path) {
+        return path.substring(0, path.lastIndexOf('/'));
+    }
+
+    static String day(LocalDate date) {
         int month = date.getMonthValue();
         String folder = String.format(Locale.ROOT, "%02d-%s", month, MONTHS[month - 1]);
         return DAYS + "/" + date.getYear() + "/" + date.get(IsoFields.QUARTER_OF_YEAR)

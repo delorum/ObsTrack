@@ -97,6 +97,25 @@ public final class SafStorage implements Storage {
         directories.remove(parent(path));
     }
 
+    @Override public void deleteEmptyDirectory(String path) throws IOException {
+        String base = parent(path);
+        directories.remove(base);
+        Entry entry = resolve(path);
+        if (entry == null || entry.kind != Kind.DIRECTORY) return;
+        // Check against a fresh listing, including files that ObsTrack otherwise ignores.
+        directories.remove(path);
+        Uri children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, entry.id);
+        try (Cursor cursor = resolver.query(children, new String[]{COLUMN_DOCUMENT_ID}, null, null, null)) {
+            if (cursor == null) throw new IOException("Не удалось открыть папку: " + path);
+            if (cursor.moveToFirst() || cursor.getExtras().getBoolean(DocumentsContract.EXTRA_LOADING)
+                    || cursor.getExtras().containsKey(DocumentsContract.EXTRA_ERROR)) return;
+        }
+        if (!DocumentsContract.deleteDocument(resolver, uri(entry)))
+            throw new IOException("Не удалось удалить пустую папку: " + path);
+        directories.remove(path);
+        directories.remove(base);
+    }
+
     private ParcelFileDescriptor descriptor(Entry entry, String path) throws IOException {
         ParcelFileDescriptor fd = resolver.openFileDescriptor(uri(entry), "rwt");
         if (fd == null) throw new IOException("Не удалось открыть для записи: " + path);

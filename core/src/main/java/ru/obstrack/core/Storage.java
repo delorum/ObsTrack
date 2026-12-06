@@ -12,4 +12,7 @@ public interface Storage {
     String read(String path) throws IOException;
     void write(String path, String content) throws IOException;
     void delete(String path) throws IOException;
+
+    /** Removes the directory only if it exists and has no children. */
+    void deleteEmptyDirectory(String path) throws IOException;
 }

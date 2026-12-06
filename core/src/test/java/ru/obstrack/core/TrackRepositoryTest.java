@@ -568,6 +568,67 @@ public final class TrackRepositoryTest {
         assertEquals(List.of(morning.id()), ids(board().searchBacklog("", Set.of(), true)));
     }
 
+    @Test public void expiredPlansPruneEmptyDaysAndAncestorsButKeepRemainingFiles() throws Exception {
+        Task active = create("Планы для очистки");
+        LocalDate old = TODAY.minusYears(1);
+        LocalDate withFile = TODAY.minusDays(1);
+        repo.schedule(active.id(), old, true, NOW.minusYears(1));
+        repo.schedule(active.id(), withFile, true, NOW.minusDays(1));
+        String syncCopy = Paths.day(withFile) + "/План.sync-conflict-тест.md";
+        vault.write(syncCopy, "Конфликтная копия");
+
+        repo.refresh(NOW);
+        assertNull(vault.read(Paths.plan(old)));
+        assertNull(vault.children(Paths.day(old)));
+        assertNull(vault.children(Paths.DAYS + "/" + old.getYear()));
+        assertNotNull(vault.children(Paths.DAYS));
+        assertNull(vault.read(Paths.plan(withFile)));
+        assertEquals("Конфликтная копия", vault.read(syncCopy));
+        assertEquals(Task.Status.OPEN, repo.task(active.id()).status());
+    }
+
+    @Test public void manualSyncRemovesPreviouslyEmptyBranchesAndPreservesResults() throws Exception {
+        LocalDate old = TODAY.minusYears(1);
+        var yesterday = TODAY.minusDays(1);
+        vault.mkdirs(Paths.day(old));
+        vault.mkdirs(Paths.day(old.minusDays(1)));
+        vault.mkdirs(Paths.DAYS + "/2024/2");
+        Task completed = create("Есть итоги");
+        repo.status(completed.id(), Task.Status.DONE, yesterday, NOW);
+        String result = vault.read(Paths.results(yesterday));
+
+        repo.refresh(NOW);
+        assertNotNull(vault.children(Paths.day(old)));
+        repo.synchronize(TODAY);
+        assertNull(vault.children(Paths.day(old)));
+        assertNull(vault.children(Paths.DAYS + "/" + old.getYear()));
+        assertNull(vault.children(Paths.DAYS + "/2024"));
+        assertNotNull(vault.children(Paths.DAYS));
+        assertEquals(result, vault.read(Paths.results(yesterday)));
+        assertEquals(List.of(completed.id()), cardIds(closed(yesterday)));
+    }
+
+    @Test public void interruptedPruningResumesAndRechecksFolderContents() throws Exception {
+        Task active = create("План для восстановления");
+        LocalDate old = TODAY.minusYears(1);
+        LocalDate other = old.minusDays(1);
+        repo.schedule(active.id(), old, true, NOW.minusYears(1));
+        repo.schedule(active.id(), other, true, NOW.minusYears(1).minusDays(1));
+        vault.failingDirectory = Paths.day(old);
+        assertThrows(IOException.class, () -> repo.refresh(NOW));
+        assertNotNull(vault.payload);
+        assertNull(vault.read(Paths.plan(old)));
+
+        String file = Paths.day(old) + "/Новый.sync-conflict.md";
+        vault.write(file, "Появился при синхронизации");
+        vault.failingDirectory = null;
+        reopen();
+        assertNull(vault.payload);
+        assertEquals("Появился при синхронизации", vault.read(file));
+        assertNull(vault.children(Paths.day(other)));
+        assertNotNull(vault.children(Paths.DAYS + "/" + old.getYear()));
+    }
+
     @Test public void refreshDeletesOnlyOldPlansAndKeepsBackdatedCompletion() throws Exception {
         Task active = create("Старая открытая");
         Task completed = create("Сделана задним числом");
