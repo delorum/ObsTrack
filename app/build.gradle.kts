@@ -6,9 +6,10 @@ android {
         applicationId = "ru.obstrack"
         minSdk = 33
         targetSdk = 36
-        versionCode = 30
-        versionName = "0.6.1"
+        versionCode = 31
+        versionName = "0.6.2"
     }
+    buildFeatures { buildConfig = true }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17

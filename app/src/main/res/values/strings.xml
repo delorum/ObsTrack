@@ -1,4 +1,5 @@
 <resources>
     <string name="closed_date">Дата закрытия · %1$s</string>
     <string name="planned_date">В план на %1$s</string>
+    <string name="settings_version">Версия %1$s</string>
 </resources>
