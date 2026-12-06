@@ -9,6 +9,7 @@ import com.google.gson.JsonParser;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -26,6 +27,7 @@ final class Markdown {
     private static final String DETAILS = "<!-- obstrack:details -->";
     private static final String MOTIVATION = "<!-- obstrack:motivation -->";
     private static final String COMMENTS = "<!-- obstrack:comments -->";
+    private static final String NEWEST_COMMENTS = "<!-- obstrack:comments-newest-first -->";
     private static final String COMMENT = "<!-- obstrack:comment ";
     private static final String ESCAPE = "<!-- obstrack:literal -->";
 
@@ -50,6 +52,7 @@ final class Markdown {
         section(body, DETAILS, "Подробности", task.details());
         section(body, MOTIVATION, "Зачем", task.motivation());
         section(body, COMMENTS, "Комментарии", "");
+        if (!task.comments().isEmpty()) body.append(NEWEST_COMMENTS).append('\n');
         for (var comment : task.comments()) {
             body.append(COMMENT).append(comment.id()).append(' ').append(comment.date())
                     .append(' ').append(comment.statusChange()).append(" -->\n")
@@ -79,6 +82,7 @@ final class Markdown {
         String history = doc.body.substring(comments + 1);
         var entries = new ArrayList<Task.Comment>();
         int from = history.indexOf("\n" + COMMENT);
+        boolean newestFirst = from >= 0 && history.substring(0, from).contains(NEWEST_COMMENTS);
         while (from >= 0) {
             int lineEnd = history.indexOf('\n', from + 1);
             String line = history.substring(from + 1, lineEnd);
@@ -92,6 +96,8 @@ final class Markdown {
                     Boolean.parseBoolean(fields[2])));
             from = next;
         }
+        // Earlier notes append new entries, so reverse them before sorting equal timestamps.
+        if (!newestFirst) Collections.reverse(entries);
         return new Task(id, doc.required("title"), content(doc.body.substring(DETAILS.length() + 1, motivation + 1)),
                 content(doc.body.substring(motivation + MOTIVATION.length() + 2, comments + 1)),
                 Task.Status.valueOf(doc.required("status")), OffsetDateTime.parse(doc.required("created")),

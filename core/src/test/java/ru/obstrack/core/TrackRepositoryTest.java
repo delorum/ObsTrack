@@ -322,7 +322,7 @@ public final class TrackRepositoryTest {
         reopen();
         var closed = repo.task(one.id());
         assertEquals(4, closed.comments().size());
-        assertTrue(closed.comments().get(3).statusChange());
+        assertTrue(closed.comments().get(0).statusChange());
         assertEquals(List.of(), closed(TODAY));
         assertEquals(List.of(one.id()), cardIds(closed(tomorrow)));
         assertEquals(List.of(two.id()), ids(board().planned(TODAY)));
@@ -462,14 +462,40 @@ public final class TrackRepositoryTest {
         assertEquals(Task.Status.OPEN, repo.task(active.id()).status());
 
         var stored = repo.task(completed.id());
-        var event = stored.comments().get(1);
+        var event = stored.comments().get(0);
         assertEquals(NOW, event.date());
         assertTrue(event.text().contains("Выполнено задним числом: " + yesterday));
         var adjusted = stored.changeStatus(Task.Status.DONE, yesterday.minusDays(1), NOW);
         repo.save(stored, adjusted, null, NOW);
         assertNull(vault.read(Paths.results(yesterday)));
-        assertTrue(repo.task(completed.id()).comments().get(2).text().contains(
+        assertTrue(repo.task(completed.id()).comments().get(0).text().contains(
                 "Выполнено задним числом: " + yesterday.minusDays(1)));
+    }
+
+    @Test public void readsLegacyCommentsNewestFirstAndKeepsThatOrderWhenSaved() throws Exception {
+        Task active = create("Старая заметка");
+        repo.schedule(active.id(), TODAY, true, NOW);
+        String path = Paths.task(active);
+        String marker = "<!-- obstrack:comments-newest-first -->\n";
+        String markdown = vault.read(path).replace(marker, "");
+        String commentStart = "<!-- obstrack:comment ";
+        int first = markdown.indexOf(commentStart);
+        int second = markdown.indexOf(commentStart, first + commentStart.length());
+        vault.write(path, markdown.substring(0, first) + markdown.substring(second)
+                + markdown.substring(first, second));
+
+        reopen();
+        var legacy = repo.task(active.id());
+        assertEquals(List.of("Задача запланирована на " + TODAY, "Задача создана"),
+                legacy.comments().stream().map(Task.Comment::text).toList());
+
+        var latest = legacy.comment(NOW.plusMinutes(1), "Новый комментарий");
+        repo.save(legacy, latest, null, NOW.plusMinutes(1));
+        String saved = vault.read(path);
+        assertTrue(saved.indexOf("Новый комментарий") < saved.indexOf("Задача запланирована"));
+        assertTrue(saved.indexOf("Задача запланирована") < saved.indexOf("Задача создана"));
+        reopen();
+        assertEquals(latest.comments(), repo.task(active.id()).comments());
     }
 
     @Test public void savesDatedHistoryAndRepairsAliasesOnlyForTheOpenedDay() throws Exception {
@@ -479,10 +505,10 @@ public final class TrackRepositoryTest {
         repo.schedule(draft.id(), tomorrow, true, NOW.plusMinutes(1));
         repo.schedule(draft.id(), tomorrow, true, NOW.plusMinutes(2));
         var current = repo.task(draft.id());
-        assertEquals(List.of("Задача создана", "Задача запланирована на " + TODAY,
-                        "Задача запланирована на " + tomorrow),
+        assertEquals(List.of("Задача запланирована на " + tomorrow, "Задача запланирована на " + TODAY,
+                        "Задача создана"),
                 current.comments().stream().map(Task.Comment::text).toList());
-        assertEquals(List.of(NOW, NOW, NOW.plusMinutes(1)),
+        assertEquals(List.of(NOW.plusMinutes(1), NOW, NOW),
                 current.comments().stream().map(Task.Comment::date).toList());
 
         var formerlyScheduled = vault.read(Paths.plan(tomorrow)).replace("\n", "\r\n");
@@ -505,11 +531,11 @@ public final class TrackRepositoryTest {
         reopen();
         var saved = repo.task(current.id());
         assertEquals(NOW, saved.created());
-        assertEquals(List.of("Заголовок изменён\nБыло:\nПервый заголовок\nСтало:\nЗаголовок $2",
+        assertEquals(List.of("Мотивация изменена\nБыло:\n—\nСтало:\nПричина",
                         "Детали реализации изменены\nБыло:\n—\nСтало:\nСтрока 1\nСтрока 2",
-                        "Мотивация изменена\nБыло:\n—\nСтало:\nПричина"),
-                saved.comments().subList(3, 6).stream().map(Task.Comment::text).toList());
-        assertTrue(saved.comments().subList(3, 6).stream()
+                        "Заголовок изменён\nБыло:\nПервый заголовок\nСтало:\nЗаголовок $2"),
+                saved.comments().subList(0, 3).stream().map(Task.Comment::text).toList());
+        assertTrue(saved.comments().subList(0, 3).stream()
                 .allMatch(comment -> comment.date().equals(NOW.plusMinutes(3))));
         repo.save(saved, saved, null, NOW.plusMinutes(4));
         assertEquals(saved, repo.task(saved.id()));

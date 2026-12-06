@@ -258,7 +258,7 @@ public final class TaskEditor {
                 field.layout().setError("Введите комментарий");
                 return;
             }
-            if (existing == null) comments.add(new Task.Comment(UUID.randomUUID(), OffsetDateTime.now(), field.text(), false));
+            if (existing == null) comments.add(0, new Task.Comment(UUID.randomUUID(), OffsetDateTime.now(), field.text(), false));
             else comments.set(comments.indexOf(existing),
                     new Task.Comment(existing.id(), existing.date(), field.text(), existing.statusChange()));
             dialog.dismiss();

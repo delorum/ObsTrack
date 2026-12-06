@@ -3,6 +3,7 @@ package ru.obstrack.core;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.EnumMap;
 import java.util.List;
 import java.util.Map;
@@ -56,7 +57,9 @@ public record Task(UUID id, String title, String details, String motivation, Sta
         if ((status == Status.OPEN) != (closedOn == null))
             throw new IllegalArgumentException("Дата закрытия не соответствует статусу");
         if (location.isBlank()) throw new IllegalArgumentException("Выберите местоположение");
-        comments = List.copyOf(comments);
+        var orderedComments = new ArrayList<>(comments);
+        orderedComments.sort(Comparator.comparing(Comment::date, OffsetDateTime.timeLineOrder()).reversed());
+        comments = List.copyOf(orderedComments);
         if (comments.stream().map(Comment::id).distinct().count() != comments.size())
             throw new IllegalArgumentException("Повторяющийся комментарий");
         var copy = new EnumMap<Relation, List<UUID>>(Relation.class);
@@ -95,14 +98,14 @@ public record Task(UUID id, String title, String details, String motivation, Sta
                 : "Статус изменён: «" + status + "» → «" + next + "»";
         if (next == Status.DONE && date != null && date.isBefore(now.toLocalDate()))
             message += "\nВыполнено задним числом: " + date;
-        history.add(new Comment(UUID.randomUUID(), now, message, true));
+        history.add(0, new Comment(UUID.randomUUID(), now, message, true));
         return new Task(id, title, details, motivation, next, created, next == status ? statusChanged : now,
                 date, due, after, location, trigger, history, links);
     }
 
     Task comment(OffsetDateTime now, String text) {
         var history = new ArrayList<>(comments);
-        history.add(new Comment(UUID.randomUUID(), now, text, false));
+        history.add(0, new Comment(UUID.randomUUID(), now, text, false));
         return edit(title, details, motivation, due, after, location, history, links);
     }
 
