@@ -66,8 +66,12 @@ public final class TrackRepositoryTest {
         reopen();
         repo.refresh(NOW);
         assertEquals(List.of(Paths.ROOT, Paths.TRIGGERS), vault.listedDirectories);
-        assertTrue(vault.readFiles.containsAll(List.of(Paths.BACKLOG, Paths.CLOSED, Paths.PLANS, Paths.task(active))));
+        assertTrue(vault.readFiles.containsAll(List.of(Paths.BACKLOG, Paths.CLOSED, Paths.PLANS)));
         assertFalse(vault.readFiles.contains(Paths.task(archived)));
+        assertFalse(vault.readFiles.contains(Paths.task(active)));
+        assertNull(board().card(active.id()).task());
+        assertEquals(active.title(), repo.task(active.id()).title());
+        assertTrue(vault.readFiles.contains(Paths.task(active)));
         assertFalse(vault.readFiles.contains(Paths.results(yesterday)));
         assertFalse(vault.readFiles.contains(Paths.plan(TODAY)));
         assertEquals(new Board.DayCounts(0, 1, 0), board().dayCounts(yesterday, TODAY));
@@ -100,7 +104,7 @@ public final class TrackRepositoryTest {
         repo.synchronize(TODAY);
         assertTrue(vault.listedDirectories.contains(Paths.DAYS));
         assertTrue(vault.listedDirectories.contains(Paths.TASKS));
-        assertEquals(List.of(first.id(), second.id()), Markdown.index(vault.read(Paths.BACKLOG), "Бэклог"));
+        assertEquals(List.of(first.id(), second.id()), List.copyOf(BacklogIndex.read(vault.read(Paths.BACKLOG)).keySet()));
         assertEquals(List.of(archived.id()), Markdown.index(vault.read(Paths.results(yesterday)), "Итоги"));
         assertEquals(List.of(first.id(), second.id()), PlanIndex.read(vault.read(Paths.PLANS)).get(TODAY));
         assertEquals(List.of(first.id(), second.id()), ids(board().planned(TODAY)));
@@ -108,6 +112,67 @@ public final class TrackRepositoryTest {
         vault.written.clear();
         repo.synchronize(TODAY);
         assertTrue(vault.written.isEmpty());
+    }
+
+    @Test public void syncingLegacyBacklogPreservesOrderAndStoresFilterFields() throws Exception {
+        Task after = create("После даты", "Дача", TODAY.plusDays(7), TODAY);
+        Task urgent = create("Срочная [задача] | тест", "Дача", TODAY.plusDays(2), null);
+        vault.write(Paths.BACKLOG, "# Бэклог\n\n- " + Markdown.wiki(after.id(), after.title())
+                + "\n- " + Markdown.wiki(urgent.id(), urgent.title()) + "\n");
+        assertThrows(IOException.class, this::reopen);
+        repo.synchronize(TODAY);
+        assertEquals(List.of(after.id(), urgent.id()), List.copyOf(BacklogIndex.read(vault.read(Paths.BACKLOG)).keySet()));
+
+        vault.readFiles.clear();
+        reopen();
+        assertEquals(List.of(urgent.id()), ids(board().searchBacklog("", Set.of("Дача"), false)));
+        assertTrue(board().urgent(board().card(urgent.id())));
+        assertEquals(after.after(), board().card(after.id()).after());
+        assertFalse(vault.readFiles.contains(Paths.task(after)));
+        assertFalse(vault.readFiles.contains(Paths.task(urgent)));
+
+        Task original = repo.task(urgent.id());
+        Task edited = original.edit(original.title(), original.details(), original.motivation(), TODAY.plusDays(14),
+                null, "Работа", original.comments(), original.links());
+        repo.save(original, edited, null, NOW);
+        reopen();
+        assertFalse(board().urgent(board().card(urgent.id())));
+        assertEquals(List.of(urgent.id()), ids(board().searchBacklog("", Set.of("Работа"), false)));
+    }
+
+    @Test public void refreshDoesNotCancelTaskWhoseDeadlineChangedExternally() throws Exception {
+        Task expired = create("Срок переносится", Task.ANYWHERE, TODAY.minusDays(1), null);
+        Task other = create("Без срока");
+        String path = Paths.task(expired);
+        vault.write(path, vault.read(path).replace(expired.due().toString(), TODAY.plusDays(2).toString()));
+        vault.readFiles.clear();
+        reopen();
+        assertFalse(vault.readFiles.contains(path));
+        assertThrows(IOException.class, () -> repo.refresh(NOW));
+        assertFalse(vault.readFiles.contains(Paths.task(other)));
+        assertTrue(ClosedIndex.read(vault.read(Paths.CLOSED)).isEmpty());
+        repo.synchronize(TODAY);
+        assertEquals(new TrackRepository.Refresh(0, 0), repo.refresh(NOW));
+    }
+
+    @Test public void refreshCanCommitExpirationsInBatchesAndResumeFromIndex() throws Exception {
+        Task one = create("Истёк первый", Task.ANYWHERE, TODAY.minusDays(1), null);
+        Task two = create("Истёк второй", Task.ANYWHERE, TODAY.minusDays(1), null);
+        Task keep = create("Ещё есть время", Task.ANYWHERE, TODAY, null);
+        reopen();
+        assertEquals(2, repo.pendingExpirations(TODAY));
+        vault.readFiles.clear();
+        assertEquals(new TrackRepository.Refresh(1, 0), repo.refresh(NOW, 1));
+        assertEquals(1, repo.pendingExpirations(TODAY));
+        assertFalse(vault.readFiles.contains(Paths.task(keep)));
+        assertTrue(vault.readFiles.contains(Paths.task(two)));
+        assertFalse(vault.readFiles.contains(Paths.task(one)));
+
+        reopen();
+        assertEquals(1, repo.pendingExpirations(TODAY));
+        assertEquals(new TrackRepository.Refresh(1, 0), repo.refresh(NOW, 1));
+        assertEquals(0, repo.pendingExpirations(TODAY));
+        assertEquals(Set.of(one.id(), two.id()), ClosedIndex.read(vault.read(Paths.CLOSED)).keySet());
     }
 
     @Test public void reciprocalChangeLoadsOnlyItsArchivedTarget() throws Exception {
@@ -281,7 +346,7 @@ public final class TrackRepositoryTest {
         assertEquals(List.of(urgent.id(), after.id(), eightDays.id(), prefix.id(), fuzzy.id()),
                 ids(board().searchBacklog("рюкзак", Set.of(), false)));
         assertEquals(List.of(urgent.id(), after.id(), eightDays.id()), ids(board().searchBacklog("рюкзак", Set.of("Дача"), false)));
-        assertFalse(board().urgent(eightDays));
+        assertFalse(board().urgent(board().card(eightDays.id())));
         assertFalse(ids(board().searchBacklog("", Set.of(), false)).contains(hidden.id()));
         repo.move(prefix.id(), null, null);
         assertEquals(prefix.id(), board().searchBacklog("", Set.of(), false).get(1).id());
@@ -557,7 +622,7 @@ public final class TrackRepositoryTest {
         assertNotEquals(first.id(), next.id());
         assertThrows(IOException.class, () -> repo.status(first.id(), Task.Status.OPEN, null, NOW));
         repo.refresh(dec15.plusMonths(1));
-        assertEquals(List.of(next.id()), ids(byTrigger(meter.id())));
+        assertEquals(List.of(next.id()), byTrigger(meter.id()).stream().map(Task::id).toList());
     }
 
     @Test public void calendarWeeksKeepTheirWeekdayAcrossMonthsAndSurviveReload() throws Exception {
@@ -662,9 +727,14 @@ public final class TrackRepositoryTest {
         return repo.task(task.id());
     }
 
-    private List<Task> byTrigger(UUID id) {
-        return board().searchBacklog("", Set.of(), false).stream().filter(task -> id.equals(task.trigger())).toList();
+    private List<Task> byTrigger(UUID id) throws IOException {
+        var result = new java.util.ArrayList<Task>();
+        for (var card : board().searchBacklog("", Set.of(), false)) {
+            var task = repo.task(card.id());
+            if (id.equals(task.trigger())) result.add(task);
+        }
+        return result;
     }
 
-    private static List<UUID> ids(List<Task> tasks) { return tasks.stream().map(Task::id).toList(); }
+    private static List<UUID> ids(List<Board.Card> tasks) { return tasks.stream().map(Board.Card::id).toList(); }
 }

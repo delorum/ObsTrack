@@ -34,9 +34,10 @@ import ru.obstrack.ui.TaskEditor;
 import ru.obstrack.ui.TriggerEditor;
 
 public final class MainActivity extends AppCompatActivity implements BoardScreen.Actions {
+    private static final int EXPIRATION_BATCH = 25;
     private static final String VAULT = "vault_tree";
     private enum Page { BOARD, SETTINGS, TASK, TRIGGER }
-    private final ExecutorService io = Executors.newSingleThreadExecutor();
+    private static final ExecutorService IO = Executors.newSingleThreadExecutor();
     private final ExecutorService search = Executors.newSingleThreadExecutor();
     private FrameLayout shell;
     private View loading;
@@ -47,6 +48,7 @@ public final class MainActivity extends AppCompatActivity implements BoardScreen
     private Page page = Page.SETTINGS;
     private boolean busy;
     private LocalDate processedDate;
+    private boolean processingExpirations;
 
     private final androidx.activity.result.ActivityResultLauncher<Uri> picker =
             registerForActivityResult(new ActivityResultContracts.OpenDocumentTree(), selected -> {
@@ -95,13 +97,12 @@ public final class MainActivity extends AppCompatActivity implements BoardScreen
 
     @Override protected void onDestroy() {
         screen.dispose();
-        io.shutdown();
         search.shutdownNow();
         super.onDestroy();
     }
 
     @Override public void settings() {
-        if (busy) return;
+        if (busy || processingExpirations) return;
         String folder = vault == null ? null : DocumentsContract.getTreeDocumentId(vault);
         show(Page.SETTINGS, Settings.create(this, folder, board, this::showBoard,
                 () -> picker.launch(vault), () -> load(vault, false, true),
@@ -117,17 +118,18 @@ public final class MainActivity extends AppCompatActivity implements BoardScreen
     }
 
     private void load(Uri selected, boolean returnToday, boolean synchronize) {
-        if (busy || selected == null) return;
+        if (busy || selected == null || processingExpirations) return;
         boolean sameVault = selected.equals(vault);
         setBusy(true);
         var now = OffsetDateTime.now();
-        io.execute(() -> {
+        IO.execute(() -> {
             try {
                 var store = new SafStorage(getContentResolver(), selected);
                 var next = new TrackRepository(store, new RecoveryBuffer(getFilesDir(), selected.toString()));
                 if (synchronize) next.synchronize(now.toLocalDate());
                 else next.open();
-                var changes = next.refresh(now);
+                int pending = next.pendingExpirations(now.toLocalDate());
+                var changes = pending > EXPIRATION_BATCH ? null : next.refresh(now);
                 var snapshot = next.board(now.toLocalDate());
                 runOnUiThread(() -> {
                     if (isDestroyed()) return;
@@ -143,7 +145,8 @@ public final class MainActivity extends AppCompatActivity implements BoardScreen
                     board = snapshot;
                     screen.board(snapshot, returnToday);
                     showBoard();
-                    notifyRefresh(changes);
+                    if (changes != null) notifyRefresh(changes);
+                    else processExpirations(next, now, pending, 0);
                     if (synchronize) Toast.makeText(this, "Синхронизация завершена", Toast.LENGTH_SHORT).show();
                 });
             } catch (Exception error) {
@@ -161,6 +164,39 @@ public final class MainActivity extends AppCompatActivity implements BoardScreen
                 });
             }
         });
+    }
+
+    private void processExpirations(TrackRepository repo, OffsetDateTime now, int pending, int cancelled) {
+        processingExpirations = true;
+        screen.expirationProgress(pending);
+        IO.execute(() -> {
+            try {
+                var changes = repo.refresh(now, EXPIRATION_BATCH);
+                int remaining = repo.pendingExpirations(now.toLocalDate());
+                var snapshot = repo.board(LocalDate.now());
+                runOnUiThread(() -> {
+                    if (isDestroyed()) return;
+                    publish(snapshot);
+                    if (remaining > 0) {
+                        processExpirations(repo, now, remaining, cancelled + changes.cancelled());
+                    } else {
+                        finishExpirations();
+                        notifyRefresh(new TrackRepository.Refresh(cancelled + changes.cancelled(), changes.added()));
+                    }
+                });
+            } catch (Exception error) {
+                runOnUiThread(() -> {
+                    if (isDestroyed()) return;
+                    finishExpirations();
+                    showError(error);
+                });
+            }
+        });
+    }
+
+    private void finishExpirations() {
+        processingExpirations = false;
+        screen.expirationProgress(0);
     }
 
     @Override public void edit(Card card, LocalDate openedDay) {
@@ -203,7 +239,7 @@ public final class MainActivity extends AppCompatActivity implements BoardScreen
         mutate(repo -> repo.status(id, status, now.toLocalDate(), now), null);
     }
 
-    @Override public void schedule(Task task, LocalDate date, boolean add) {
+    @Override public void schedule(Card task, LocalDate date, boolean add) {
         mutate(repo -> repo.schedule(task.id(), date, add, OffsetDateTime.now()), () ->
                 Toast.makeText(this, add ? "В плане на " + date : "Убрано из плана", Toast.LENGTH_SHORT).show());
     }
@@ -212,7 +248,7 @@ public final class MainActivity extends AppCompatActivity implements BoardScreen
         if (date != null) mutate(repo -> repo.openDay(date, LocalDate.now()), null);
     }
 
-    @Override public void move(Task task, Task target, LocalDate date) {
+    @Override public void move(Card task, Card target, LocalDate date) {
         mutate(repo -> repo.move(task.id(), target == null ? null : target.id(), date), null);
     }
 
@@ -222,7 +258,7 @@ public final class MainActivity extends AppCompatActivity implements BoardScreen
         if (busy || repository == null) return;
         setBusy(true);
         var repo = repository;
-        io.execute(() -> {
+        IO.execute(() -> {
             try {
                 edit.run(repo);
                 var snapshot = repo.board(LocalDate.now());

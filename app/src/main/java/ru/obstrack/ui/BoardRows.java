@@ -53,13 +53,8 @@ final class BoardRows extends RecyclerView.Adapter<BoardRows.Holder> {
 
     @Override public void onBindViewHolder(Holder holder, int position) { holder.bind(items.get(position)); }
 
-    Task taskAt(int position) {
-        if (position < 0 || position >= items.size()) return null;
-        return body(items.get(position));
-    }
-
-    private static Task body(Row row) {
-        return row.task == null ? null : row.task.task();
+    Card taskAt(int position) {
+        return position < 0 || position >= items.size() ? null : items.get(position).task();
     }
 
     void replace(List<Row> rows) {
@@ -79,7 +74,7 @@ final class BoardRows extends RecyclerView.Adapter<BoardRows.Holder> {
         changes.dispatchUpdatesTo(this);
     }
 
-    List<Task> taskOrder() { return items.stream().map(BoardRows::body).collect(toList()); }
+    List<Card> taskOrder() { return items.stream().map(Row::task).collect(toList()); }
 
     void append(List<Row> rows) {
         int start = items.size();

@@ -38,9 +38,9 @@ public final class BoardScreen implements BoardRows.Actions {
         void edit(Card task, LocalDate openedDay);
         void loadDetails(Card task, Runnable ready);
         void status(UUID id, Task.Status status);
-        void schedule(Task task, LocalDate date, boolean add);
+        void schedule(Card task, LocalDate date, boolean add);
         void openDay(LocalDate date);
-        void move(Task task, Task target, LocalDate date);
+        void move(Card task, Card target, LocalDate date);
         void refresh();
         void settings();
     }
@@ -54,6 +54,7 @@ public final class BoardScreen implements BoardRows.Actions {
     private final TextView heading;
     private final LinearLayout dayBar;
     private final TextView dateLabel;
+    private final TextView expirationProgress;
     private final CoordinatorLayout content;
     private final AppBarLayout filterBar;
     private final RecyclerView list;
@@ -69,7 +70,7 @@ public final class BoardScreen implements BoardRows.Actions {
     private boolean closedExpanded = true;
     private String query = "";
     private int pageSize = Board.PAGE_SIZE;
-    private List<Task> matches = List.of();
+    private List<Card> matches = List.of();
     private int searchRevision;
     private boolean searching;
     private boolean busy;
@@ -98,6 +99,11 @@ public final class BoardScreen implements BoardRows.Actions {
         Ui.icon(toolbar, Ui.icon(context, R.drawable.ic_refresh, "Обновить", actions::refresh));
         Ui.icon(toolbar, Ui.icon(context, R.drawable.ic_settings, "Настройки", actions::settings));
         root.addView(toolbar);
+        expirationProgress = Ui.label(context, "", 13);
+        expirationProgress.setTextColor(Ui.SECONDARY);
+        Ui.pad(expirationProgress, 10, 4);
+        expirationProgress.setVisibility(View.GONE);
+        root.addView(expirationProgress);
 
         dayBar = Ui.row(context);
         Ui.pad(dayBar, 10, 0);
@@ -147,13 +153,13 @@ public final class BoardScreen implements BoardRows.Actions {
             @Override public boolean enabled() { return !busy && !searching; }
             @Override public boolean backlog() { return backlog; }
             @Override public boolean canDrag() { return !backlog || query.isBlank(); }
-            @Override public boolean sameGroup(Task first, Task second) {
+            @Override public boolean sameGroup(Card first, Card second) {
                 return !backlog || board.urgent(first) == board.urgent(second);
             }
-            @Override public void move(Task task, Task target) {
+            @Override public void move(Card task, Card target) {
                 actions.move(task, target, backlog ? null : day);
             }
-            @Override public void swiped(Task task) { swipe(task); }
+            @Override public void swiped(Card task) { swipe(task); }
         }));
         gestures.attachToRecyclerView(list);
         list.addOnScrollListener(new RecyclerView.OnScrollListener() {
@@ -189,6 +195,11 @@ public final class BoardScreen implements BoardRows.Actions {
     public void busy(boolean value) {
         busy = value;
         root.setAlpha(value ? .76f : 1f);
+    }
+
+    public void expirationProgress(int pending) {
+        expirationProgress.setVisibility(pending == 0 ? View.GONE : View.VISIBLE);
+        if (pending > 0) expirationProgress.setText("Обработка сроков · осталось " + pending);
     }
 
     public void board(Board value, boolean returnToday) {
@@ -298,13 +309,13 @@ public final class BoardScreen implements BoardRows.Actions {
         var items = new ArrayList<BoardRows.Row>();
         if (backlog) {
             for (int i = 0; i < Math.min(pageSize, matches.size()); i++) {
-                Task task = board.task(matches.get(i).id());
+                Card task = board.card(matches.get(i).id());
                 if (task != null && board.matchesPlanning(task, scheduledOnly)) items.add(row(task, true));
             }
             if (items.isEmpty()) items.add(BoardRows.Row.message("Задач нет"));
         } else {
             var view = board.dayView(day, LocalDate.now());
-            for (Task task : view.planned()) items.add(row(task, false));
+            for (Card task : view.planned()) items.add(row(task, false));
             if (view.past() && view.finished().isEmpty())
                 items.add(BoardRows.Row.message("За этот день нет решённых задач"));
             if (!view.past() && view.planned().isEmpty())
@@ -323,7 +334,7 @@ public final class BoardScreen implements BoardRows.Actions {
         rows.replace(items);
     }
 
-    private BoardRows.Row row(Task task, boolean withPlans) {
+    private BoardRows.Row row(Card task, boolean withPlans) {
         var hints = new ArrayList<String>();
         if (!task.location().equals(Task.ANYWHERE)) hints.add(task.location());
         boolean urgent = task.status() == Task.Status.OPEN && board.urgent(task);
@@ -341,7 +352,7 @@ public final class BoardScreen implements BoardRows.Actions {
                 hints.add("В плане: " + String.join(", ", names) + (dates.size() > 2 ? " +" + (dates.size() - 2) : ""));
             }
         }
-        return BoardRows.Row.task(Card.from(task), String.join(" · ", hints), urgent, expanded.contains(task.id()),
+        return BoardRows.Row.task(task, String.join(" · ", hints), urgent, expanded.contains(task.id()) && task.task() != null,
                 task.deadlinePassed(board.today()), withPlans);
     }
 
@@ -361,7 +372,7 @@ public final class BoardScreen implements BoardRows.Actions {
     @Override public void edit(Card task) { if (!busy) actions.edit(task, backlog ? null : day); }
 
     @Override public boolean startDrag(RecyclerView.ViewHolder holder) {
-        Task task = rows.taskAt(holder.getAdapterPosition());
+        Card task = rows.taskAt(holder.getAdapterPosition());
         if (busy || searching || (backlog && !query.isBlank())
                 || task == null || task.status() != Task.Status.OPEN) return false;
         gestures.startDrag(holder);
@@ -371,7 +382,7 @@ public final class BoardScreen implements BoardRows.Actions {
     @Override public void primaryAction(Card task) {
         if (busy) return;
         var today = LocalDate.now();
-        if (backlog) choosePlanDate(task.task());
+        if (backlog) choosePlanDate(task);
         else if (!task.deadlinePassed(today))
             actions.status(task.id(), task.status() == Task.Status.OPEN ? Task.Status.DONE : Task.Status.OPEN);
     }
@@ -391,12 +402,12 @@ public final class BoardScreen implements BoardRows.Actions {
         render();
     }
 
-    private void choosePlanDate(Task task) {
+    private void choosePlanDate(Card task) {
         CalendarDialog.show(context, null, false, board, LocalDate.now(), task.due(),
                 date -> actions.schedule(task, date, true));
     }
 
-    private void swipe(Task task) {
+    private void swipe(Card task) {
         if (busy) return;
         if (backlog) {
             Dialogs.menu(context, new String[]{"Запланировать на сегодня", "Запланировать на другую дату", "В начало списка"},

@@ -14,7 +14,6 @@ import java.util.regex.Pattern;
 
 final class VaultData {
     static final String FORMAT = "# ObsTrack\n\nВерсия формата: 1\n";
-    static final String BACKLOG_HEADING = "Бэклог";
     static final String PLAN_HEADING = "План";
     static final String RESULT_HEADING = "Итоги";
     static final List<String> DEFAULT_LOCATIONS = List.of(Task.ANYWHERE, "Квартира", "Дача", "За ноутом", "Работа");
@@ -28,6 +27,7 @@ final class VaultData {
     final Map<String, String> raw = new HashMap<>();
     final Map<LocalDate, LinkedHashSet<UUID>> closedByDay = new HashMap<>();
     Map<UUID, ClosedIndex.Entry> closedIndex;
+    final Map<UUID, BacklogIndex.Entry> openIndex = new LinkedHashMap<>();
     List<UUID> backlog;
     List<String> locations;
     private final Storage store;
@@ -39,15 +39,17 @@ final class VaultData {
         data.loadSettings();
         data.plans.putAll(data.index(Paths.PLANS, PlanIndex::read));
         data.setClosedIndex(data.index(Paths.CLOSED, ClosedIndex::read));
-        data.backlog = data.index(Paths.BACKLOG, text -> Markdown.index(text, BACKLOG_HEADING));
-        for (UUID id : data.backlog) {
-            var task = data.loadTask(id);
-            if (task.status() != Task.Status.OPEN || data.closedIndex.containsKey(id))
-                throw needsSync(Paths.BACKLOG, "статус задачи изменился: " + task.title());
+        data.openIndex.putAll(data.index(Paths.BACKLOG, BacklogIndex::read));
+        data.backlog = List.copyOf(data.openIndex.keySet());
+        for (var entry : data.openIndex.values()) {
+            if (data.closedIndex.containsKey(entry.id()))
+                throw needsSync(Paths.BACKLOG, "задача также записана в Завершенные.md: " + entry.title());
+            if (!data.locations.contains(entry.location()))
+                throw needsSync(Paths.BACKLOG, "неизвестное местоположение: " + entry.location());
         }
         for (var ids : data.plans.values())
             for (UUID id : ids)
-                if (!data.tasks.containsKey(id) && !data.closedIndex.containsKey(id))
+                if (!data.openIndex.containsKey(id) && !data.closedIndex.containsKey(id))
                     throw needsSync(Paths.PLANS, "задача отсутствует в индексах: " + id);
         data.loadTriggers(store);
         return data;
@@ -73,8 +75,15 @@ final class VaultData {
         var path = Paths.task(id);
         try {
             task = file(store, path, text -> Markdown.task(id, text));
-            if (closedIndex.containsKey(id) && !closedIndex.get(id).equals(ClosedIndex.Entry.from(task)))
-                throw invalid(path, "задача отличается от записи в Завершенные.md");
+            if (openIndex.containsKey(id)) {
+                if (!openIndex.get(id).equals(BacklogIndex.Entry.from(task)))
+                    throw invalid(path, "задача отличается от записи в Бэклог.md");
+            } else if (closedIndex.containsKey(id)) {
+                if (!closedIndex.get(id).equals(ClosedIndex.Entry.from(task)))
+                    throw invalid(path, "задача отличается от записи в Завершенные.md");
+            } else {
+                throw invalid(path, "задача отсутствует в индексах");
+            }
             if (!locations.contains(task.location())) throw invalid(path, "неизвестное местоположение");
         } catch (IOException error) {
             throw withSyncHint(error);
@@ -86,6 +95,8 @@ final class VaultData {
     String title(UUID id) {
         var task = tasks.get(id);
         if (task != null) return task.title();
+        var open = openIndex.get(id);
+        if (open != null) return open.title();
         var entry = closedIndex.get(id);
         if (entry == null) throw new IllegalArgumentException("Задача отсутствует в индексах: " + id);
         return entry.title();
@@ -163,11 +174,11 @@ final class VaultData {
 
     private void repairIndexes(Journal journal) throws IOException {
         var changes = new LinkedHashMap<String, Journal.Change>();
-        var open = new LinkedHashSet<UUID>();
+        var open = new LinkedHashMap<UUID, BacklogIndex.Entry>();
         var closed = new LinkedHashMap<UUID, ClosedIndex.Entry>();
         for (Task task : tasks.values()) {
             var entry = ClosedIndex.Entry.from(task);
-            if (entry == null) open.add(task.id());
+            if (entry == null) open.put(task.id(), BacklogIndex.Entry.from(task));
             else closed.put(task.id(), entry);
             for (var relation : task.links().entrySet()) {
                 for (UUID id : relation.getValue()) {
@@ -179,8 +190,8 @@ final class VaultData {
         }
         setClosedIndex(closed);
         String oldBacklog = store.read(Paths.BACKLOG);
-        repair(changes, Paths.BACKLOG, oldBacklog, Markdown.index(BACKLOG_HEADING,
-                preserveOrder(tryIndex(oldBacklog), open), this::title));
+        repair(changes, Paths.BACKLOG, oldBacklog, BacklogIndex.write(
+                preserveOrder(tryIndex(oldBacklog, BacklogIndex::link), open.keySet()), open::get));
         repair(changes, Paths.CLOSED, store.read(Paths.CLOSED), ClosedIndex.write(closed));
 
         var allResultDays = new LinkedHashSet<>(results.keySet());
@@ -214,14 +225,14 @@ final class VaultData {
         return List.copyOf(ordered);
     }
 
-    private static List<UUID> tryIndex(String content) {
+    private static List<UUID> tryIndex(String content, Function<String, UUID> link) {
         if (content == null) return List.of();
         // Keep valid rows and their order even if the derived file has broken rows.
         var ids = new java.util.ArrayList<UUID>();
         for (String line : content.split("\\R")) {
             if (!line.startsWith("- ")) continue;
             try {
-                ids.add(Markdown.link(line.substring(2)));
+                ids.add(link.apply(line.substring(2)));
             } catch (IllegalArgumentException ignored) {
                 // A malformed index row cannot identify a task.
             }
@@ -294,7 +305,7 @@ final class VaultData {
                     if (date.isBefore(today)) plans.put(date, file(store, path, text -> List.<UUID>of()));
                     else plans.put(date, file(store, path, text -> Markdown.index(text, PLAN_HEADING)));
                 }
-                case "Итоги.md" -> results.put(date, file(store, path, VaultData::tryIndex));
+                case "Итоги.md" -> results.put(date, file(store, path, text -> tryIndex(text, Markdown::link)));
                 default -> throw invalid(path, "неизвестный файл");
             }
         }

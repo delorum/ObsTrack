@@ -54,7 +54,7 @@ final class VaultEdit {
             if (oldDate != null) list(results, data.results, oldDate).remove(updated.id());
             if (newDate != null) list(results, data.results, newDate).add(0, updated.id());
         }
-        if (old != null && !old.title().equals(updated.title()) && isOpen) backlog();
+        if (isOpen && !Objects.equals(BacklogIndex.Entry.from(updated), data.openIndex.get(updated.id()))) backlog();
     }
 
     boolean schedule(UUID id, LocalDate date, boolean add) {
@@ -99,6 +99,8 @@ final class VaultEdit {
 
     void locations(List<String> values) throws IOException {
         locations = List.copyOf(values);
+        for (var entry : data.openIndex.values())
+            if (!locations.contains(entry.location())) data.loadTask(entry.id());
         for (var entry : data.closedIndex.values())
             if (!locations.contains(entry.location())) data.loadTask(entry.id());
         for (Task task : data.tasks.values())
@@ -127,7 +129,7 @@ final class VaultEdit {
         if (closedIndex != null) write(Paths.CLOSED, ClosedIndex.write(closedIndex));
         changed.values().forEach(task -> write(Paths.task(task), Markdown.task(task, this::title)));
         triggers.forEach((id, value) -> write(Paths.trigger(id), value == null ? null : Markdown.trigger(value)));
-        if (backlog != null) write(Paths.BACKLOG, Markdown.index(VaultData.BACKLOG_HEADING, backlog, this::title));
+        if (backlog != null) write(Paths.BACKLOG, BacklogIndex.write(backlog, this::openEntry));
         if (locations != null) write(Paths.LOCATIONS, Markdown.locations(locations));
         plans.forEach((date, ids) -> write(Paths.plan(date), ids.isEmpty() ? null
                 : Markdown.index(VaultData.PLAN_HEADING, ids, this::title)));
@@ -135,6 +137,11 @@ final class VaultEdit {
                 : Markdown.index(VaultData.RESULT_HEADING, ids, this::title)));
         journal.commit(writes);
         data.tasks.putAll(changed);
+        for (Task task : changed.values()) {
+            var entry = BacklogIndex.Entry.from(task);
+            if (entry == null) data.openIndex.remove(task.id());
+            else data.openIndex.put(task.id(), entry);
+        }
         if (closedIndex != null) data.setClosedIndex(closedIndex);
         triggers.forEach((id, value) -> {
             if (value == null) data.triggers.remove(id);
@@ -175,12 +182,18 @@ final class VaultEdit {
     }
 
     private boolean hasOpenSibling(Task updated) {
-        for (Task old : data.tasks.values()) {
-            Task sibling = task(old.id());
-            if (!sibling.id().equals(updated.id()) && updated.trigger().equals(sibling.trigger())
-                    && sibling.status() == Task.Status.OPEN) return true;
-        }
+        for (var entry : data.openIndex.values())
+            if (!entry.id().equals(updated.id()) && !changed.containsKey(entry.id())
+                    && updated.trigger().equals(entry.trigger())) return true;
+        for (Task sibling : changed.values())
+            if (!sibling.id().equals(updated.id()) && sibling.status() == Task.Status.OPEN
+                    && updated.trigger().equals(sibling.trigger())) return true;
         return false;
+    }
+
+    private BacklogIndex.Entry openEntry(UUID id) {
+        Task updated = changed.get(id);
+        return updated == null ? data.openIndex.get(id) : BacklogIndex.Entry.from(updated);
     }
 
     private void backlink(UUID other, Task.Relation relation, UUID id, boolean add) throws IOException {

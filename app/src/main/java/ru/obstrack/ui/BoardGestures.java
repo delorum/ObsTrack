@@ -8,6 +8,7 @@ import androidx.recyclerview.widget.RecyclerView;
 
 import java.util.List;
 
+import ru.obstrack.core.Board.Card;
 import ru.obstrack.core.Task;
 
 final class BoardGestures extends ItemTouchHelper.SimpleCallback {
@@ -15,17 +16,17 @@ final class BoardGestures extends ItemTouchHelper.SimpleCallback {
         boolean enabled();
         boolean backlog();
         boolean canDrag();
-        boolean sameGroup(Task first, Task second);
-        void move(Task task, Task target);
-        void swiped(Task task);
+        boolean sameGroup(Card first, Card second);
+        void move(Card task, Card target);
+        void swiped(Card task);
     }
 
     private final BoardRows rows;
     private final Actions actions;
-    private Task dragged;
+    private Card dragged;
     private int origin;
     private int finalPosition;
-    private List<Task> initialOrder;
+    private List<Card> initialOrder;
 
     BoardGestures(BoardRows rows, Actions actions) {
         super(0, 0);
@@ -59,7 +60,7 @@ final class BoardGestures extends ItemTouchHelper.SimpleCallback {
     }
 
     @Override public int getMovementFlags(RecyclerView recycler, RecyclerView.ViewHolder holder) {
-        Task task = rows.taskAt(holder.getAdapterPosition());
+        Card task = rows.taskAt(holder.getAdapterPosition());
         if (!actions.enabled() || task == null || task.status() != Task.Status.OPEN) return 0;
         int drag = actions.canDrag() ? ItemTouchHelper.UP | ItemTouchHelper.DOWN : 0;
         int swipe = actions.backlog() ? ItemTouchHelper.RIGHT : ItemTouchHelper.LEFT | ItemTouchHelper.RIGHT;
@@ -69,8 +70,8 @@ final class BoardGestures extends ItemTouchHelper.SimpleCallback {
     @Override public boolean onMove(RecyclerView recycler, RecyclerView.ViewHolder from, RecyclerView.ViewHolder to) {
         int source = from.getAdapterPosition();
         int destination = to.getAdapterPosition();
-        Task first = rows.taskAt(source);
-        Task second = rows.taskAt(destination);
+        Card first = rows.taskAt(source);
+        Card second = rows.taskAt(destination);
         if (first == null || second == null || second.status() != Task.Status.OPEN
                 || !actions.sameGroup(first, second)) return false;
         if (dragged == null) {
@@ -91,7 +92,7 @@ final class BoardGestures extends ItemTouchHelper.SimpleCallback {
 
     @Override public void clearView(RecyclerView recycler, RecyclerView.ViewHolder holder) {
         super.clearView(recycler, holder);
-        Task task = dragged;
+        Card task = dragged;
         dragged = null;
         if (task != null && actions.enabled() && finalPosition != origin)
             actions.move(task, initialOrder.get(finalPosition));
@@ -100,7 +101,7 @@ final class BoardGestures extends ItemTouchHelper.SimpleCallback {
 
     @Override public void onSwiped(RecyclerView.ViewHolder holder, int direction) {
         int position = holder.getAdapterPosition();
-        Task task = rows.taskAt(position);
+        Card task = rows.taskAt(position);
         getDefaultUIUtil().clearView(holder.itemView);
         if (position != RecyclerView.NO_POSITION) rows.notifyItemChanged(position);
         if (task != null && actions.enabled()) {

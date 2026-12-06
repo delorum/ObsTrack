@@ -39,15 +39,13 @@ public final class TrackRepository {
     }
 
     public Task task(UUID id) throws IOException {
-        if (!data.tasks.containsKey(id) && !data.closedIndex.containsKey(id))
-            throw VaultData.needsSync(Paths.task(id), "задача отсутствует в индексах");
         return data.loadTask(id);
     }
 
     private void initialize() throws IOException {
         var changes = new ArrayList<Journal.Change>();
         changes.add(new Journal.Change(Paths.SCHEMA, null, FORMAT));
-        changes.add(new Journal.Change(Paths.BACKLOG, null, "# " + BACKLOG_HEADING + "\n\n"));
+        changes.add(new Journal.Change(Paths.BACKLOG, null, BacklogIndex.EMPTY));
         changes.add(new Journal.Change(Paths.PLANS, null, PlanIndex.write(Map.of())));
         changes.add(new Journal.Change(Paths.CLOSED, null, ClosedIndex.write(Map.of())));
         changes.add(new Journal.Change(Paths.LOCATIONS, null, Markdown.locations(DEFAULT_LOCATIONS)));
@@ -65,9 +63,9 @@ public final class TrackRepository {
 
     public void save(Task original, Task updated, LocalDate previousPlan, LocalDate planned,
                      OffsetDateTime now) throws IOException {
-        Task persisted = original != null && data.closedIndex.containsKey(updated.id())
-                ? task(updated.id()) : data.tasks.get(updated.id());
-        if (!Objects.equals(persisted, original) || (original == null && data.closedIndex.containsKey(updated.id())))
+        if (original == null
+                ? data.openIndex.containsKey(updated.id()) || data.closedIndex.containsKey(updated.id())
+                : !Objects.equals(task(updated.id()), original))
             throw new IOException("Задача уже изменилась. Откройте её заново.");
         if (original == null && updated.status() != Task.Status.OPEN)
             throw new IOException("Новая задача должна быть в статусе «Не сделано».");
@@ -153,32 +151,52 @@ public final class TrackRepository {
 
     public record Refresh(int cancelled, int added) {}
 
+    public int pendingExpirations(LocalDate today) {
+        return (int) data.openIndex.values().stream().filter(entry -> entry.deadlinePassed(today)).count();
+    }
+
     public Refresh refresh(OffsetDateTime now) throws IOException {
+        return refresh(now, Integer.MAX_VALUE);
+    }
+
+    public Refresh refresh(OffsetDateTime now, int expirationLimit) throws IOException {
+        if (expirationLimit < 1) throw new IllegalArgumentException("Лимит должен быть больше нуля");
         var today = now.toLocalDate();
         var edit = new VaultEdit(data, journal);
         edit.deletePlansBefore(today);
         int cancelled = 0;
+        boolean moreExpired = false;
+        var openTriggers = new HashSet<UUID>();
+        for (UUID id : data.backlog) {
+            var entry = data.openIndex.get(id);
+            if (entry.deadlinePassed(today)) {
+                if (cancelled == expirationLimit) {
+                    moreExpired = true;
+                    continue;
+                }
+                var task = task(id);
+                edit.put(task.changeStatus(Task.Status.CANCELLED, today, now));
+                cancelled++;
+            } else if (entry.trigger() != null) {
+                openTriggers.add(entry.trigger());
+            }
+        }
+        if (moreExpired) {
+            edit.commit();
+            return new Refresh(cancelled, 0);
+        }
+
         var lastDone = new HashMap<UUID, LocalDate>();
         for (var entry : data.closedIndex.values()) {
             if (entry.trigger() != null && entry.status() == Task.Status.DONE)
                 lastDone.merge(entry.trigger(), entry.date(), (left, right) -> left.isAfter(right) ? left : right);
-        }
-        var openTriggers = new HashSet<UUID>();
-        for (UUID id : data.backlog) {
-            Task task = data.tasks.get(id);
-            if (task.deadlinePassed(today)) {
-                edit.put(task.changeStatus(Task.Status.CANCELLED, today, now));
-                cancelled++;
-            } else if (task.trigger() != null) {
-                openTriggers.add(task.trigger());
-            }
         }
         int added = 0;
         for (Trigger trigger : data.triggers.values()) {
             LocalDate slot = trigger.nextSlot(today, openTriggers.contains(trigger.id()), lastDone.get(trigger.id()));
             if (slot == null) continue;
             UUID id = trigger.occurrence(slot);
-            if (data.tasks.containsKey(id) || data.closedIndex.containsKey(id)) continue;
+            if (data.openIndex.containsKey(id) || data.closedIndex.containsKey(id)) continue;
             LocalDate dueStart = trigger.mode() == Trigger.Mode.AFTER_DONE ? today : slot;
             LocalDate due = trigger.deadlineDays() == null ? null : dueStart.plusDays(trigger.deadlineDays());
             edit.put(Task.create(id, trigger.title(), trigger.location(), now, due, trigger.id(),
