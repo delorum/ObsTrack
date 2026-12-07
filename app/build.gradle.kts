@@ -6,8 +6,8 @@ android {
         applicationId = "ru.obstrack"
         minSdk = 33
         targetSdk = 36
-        versionCode = 34
-        versionName = "0.6.5"
+        versionCode = 35
+        versionName = "0.6.6"
     }
     buildFeatures { buildConfig = true }
     compileOptions {
@@ -17,6 +17,7 @@ android {
 }
 dependencies {
     implementation(project(":core"))
+    testImplementation("junit:junit:4.13.2")
     implementation("androidx.core:core-ktx:1.12.0")
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.7.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.0")

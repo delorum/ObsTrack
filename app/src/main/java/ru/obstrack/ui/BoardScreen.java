@@ -324,26 +324,30 @@ public final class BoardScreen implements BoardRows.Actions {
             if (!view.finished().isEmpty()) {
                 String heading = view.past() ? "Решено" : "Завершено";
                 items.add(BoardRows.Row.heading(heading + " · " + view.finished().size(), closedExpanded));
-                if (closedExpanded) for (Card task : view.finished()) {
-                    String hint = task.location().equals(Task.ANYWHERE) ? task.status().label
-                            : task.location() + " · " + task.status().label;
-                    items.add(BoardRows.Row.task(task, hint, false, expanded.contains(task.id()) && task.task() != null,
-                            task.deadlinePassed(board.today()), false));
-                }
+                if (closedExpanded) for (Card task : view.finished()) items.add(row(task, false));
             }
         }
         rows.replace(items);
     }
 
-    private BoardRows.Row row(Card task, boolean withPlans) {
+    static List<String> taskHints(Card task, long daysLeft) {
         var hints = new ArrayList<String>();
-        if (!task.location().equals(Task.ANYWHERE)) hints.add(task.location());
-        boolean urgent = task.status() == Task.Status.OPEN && board.urgent(task);
-        if (urgent) {
-            long left = board.daysLeft(task);
-            hints.add(left == 0 ? "Срок сегодня" : left < 0 ? "Срок истёк" : "До срока: " + left + " дн.");
+        boolean open = task.status() == Task.Status.OPEN;
+        if (task.due() != null || !task.location().equals(Task.ANYWHERE)) hints.add(task.location());
+        if (task.due() != null) {
+            if (open) {
+                hints.add(daysLeft == 0 ? "Срок сегодня" : daysLeft < 0 ? "Срок истёк" : "До срока: " + daysLeft + " дн.");
+            } else {
+                hints.add("Сделать до: " + task.due());
+            }
         }
-        if (task.status() != Task.Status.OPEN) hints.add(task.status().label);
+        if (!open) hints.add(task.status().label);
+        return hints;
+    }
+
+    private BoardRows.Row row(Card task, boolean withPlans) {
+        var hints = taskHints(task, board.daysLeft(task));
+        boolean urgent = task.status() == Task.Status.OPEN && board.urgent(task);
         if (withPlans) {
             var dates = board.upcoming(task.id());
             if (!dates.isEmpty()) {
