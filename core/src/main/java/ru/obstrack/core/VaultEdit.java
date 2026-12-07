@@ -52,10 +52,10 @@ final class VaultEdit {
         LocalDate oldDate = old == null ? null : old.closedOn();
         LocalDate newDate = updated.closedOn();
         if (!Objects.equals(oldDate, newDate)) {
-            if (oldDate != null) list(results, data.results, oldDate).remove(updated.id());
-            if (newDate != null) list(results, data.results, newDate).add(0, updated.id());
+            if (oldDate != null) dayResults(oldDate).remove(updated.id());
+            if (newDate != null) dayResults(newDate).add(0, updated.id());
         } else if (newDate != null && old.status() != updated.status()) {
-            list(results, data.results, newDate);
+            dayResults(newDate);
         }
         if (isOpen && !Objects.equals(BacklogIndex.Entry.from(updated), data.openIndex.get(updated.id()))) backlog();
     }
@@ -135,7 +135,6 @@ final class VaultEdit {
                     if (!changed.containsKey(id)) data.loadUnindexedTask(id);
         for (LocalDate day : plans.keySet())
             if (!expiredPlans.contains(day)) data.readPlan(day);
-        for (LocalDate day : results.keySet()) data.readResults(day);
         if (!plans.isEmpty()) {
             var index = new java.util.TreeMap<>(data.plans);
             update(index, plans);
@@ -265,6 +264,11 @@ final class VaultEdit {
     private List<UUID> backlog() {
         if (backlog == null) backlog = new ArrayList<>(data.backlog);
         return backlog;
+    }
+
+    private List<UUID> dayResults(LocalDate day) throws IOException {
+        data.readResults(day);
+        return list(results, data.results, day);
     }
 
     private static List<UUID> list(Map<LocalDate, List<UUID>> changes,

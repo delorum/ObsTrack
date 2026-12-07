@@ -55,6 +55,26 @@ public final class TrackRepositoryTest {
         assertEquals(Task.Status.OPEN, repo.task(item.id()).status());
     }
 
+    @Test public void changingAClosedTaskPreservesOtherRowsOfPreviouslyUnopenedDays() throws Exception {
+        var earlier = TODAY.minusDays(2);
+        var first = create("Уже закрыта");
+        var moved = create("Переносим закрытие");
+        var keptToday = create("Остаётся в текущем дне");
+        repo.status(first.id(), Task.Status.DONE, earlier, NOW);
+        repo.status(moved.id(), Task.Status.DONE, TODAY, NOW);
+        repo.status(keptToday.id(), Task.Status.DONE, TODAY, NOW);
+
+        reopen();
+        repo.status(moved.id(), Task.Status.DONE, earlier, NOW);
+        assertEquals(List.of(moved.id(), first.id()), ids(closed(earlier)));
+        assertEquals(List.of(keptToday.id()), ids(closed(TODAY)));
+
+        reopen();
+        repo.status(first.id(), Task.Status.CANCELLED, earlier, NOW);
+        assertEquals(Map.of(moved.id(), Task.Status.DONE, first.id(), Task.Status.CANCELLED),
+                ResultsIndex.read(vault.read(Paths.results(earlier))));
+    }
+
     @Test public void coldOpenUsesIndexesAndLoadsOnlyRequestedDayAndCard() throws Exception {
         Task active = create("Открытая");
         Task archived = create("Архивная");
