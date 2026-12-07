@@ -1,60 +1,82 @@
 package ru.obstrack.core;
 
+import com.google.gson.Gson;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
+
+import java.time.LocalDate;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
-import java.util.function.Function;
 
 final class ResultsIndex {
     static final String HEADING = "Итоги";
     private static final String STATUS = " <!-- obstrack:status ";
+    private static final String RESULT = " <!-- obstrack:result ";
     private static final String END = " -->";
+    private static final Gson JSON = new Gson();
+
+    record Entry(UUID id, String wiki, String title, Task.Status status, LocalDate due, String location) {
+        static Entry from(Task task) {
+            return new Entry(task.id(), Markdown.wiki(task.id(), task.title()), task.title(), task.status(),
+                    task.due(), task.location());
+        }
+
+        Entry withWiki(String value) { return new Entry(id, value, title, status, due, location); }
+
+        Entry refreshAlias() { return withWiki(Markdown.wiki(id, title)); }
+
+        boolean legacy() { return title == null; }
+    }
 
     private ResultsIndex() {}
 
-    static Map<UUID, Task.Status> read(String markdown) {
-        var entries = new LinkedHashMap<UUID, Task.Status>();
+    static Map<UUID, Entry> read(String markdown) {
+        var entries = new LinkedHashMap<UUID, Entry>();
         for (String line : Markdown.list(markdown, HEADING)) {
-            UUID id = link(line);
-            int marker = statusMarker(line);
-            Task.Status status = null;
-            if (marker >= 0) {
-                if (!line.endsWith(END)) throw new IllegalArgumentException("Некорректный статус в итогах");
-                status = Task.Status.valueOf(line.substring(marker + STATUS.length(), line.length() - END.length()));
-                if (status == Task.Status.OPEN) throw new IllegalArgumentException("Открытая задача в итогах");
+            String wiki = wiki(line);
+            UUID id = Markdown.link(wiki);
+            String suffix = line.substring(wiki.length());
+            Entry entry;
+            if (suffix.isEmpty()) {
+                entry = new Entry(id, wiki, null, null, null, null);
+            } else if (suffix.startsWith(STATUS) && suffix.endsWith(END)) {
+                var status = Task.Status.valueOf(suffix.substring(STATUS.length(), suffix.length() - END.length()));
+                entry = new Entry(id, wiki, null, status, null, null);
+            } else if (suffix.startsWith(RESULT) && suffix.endsWith(END)) {
+                var fields = JsonParser.parseString(suffix.substring(RESULT.length(), suffix.length() - END.length()))
+                        .getAsJsonObject();
+                var status = Task.Status.valueOf(fields.get("status").getAsString());
+                var due = fields.has("due") ? LocalDate.parse(fields.get("due").getAsString()) : null;
+                String location = fields.has("location") ? fields.get("location").getAsString() : Task.ANYWHERE;
+                entry = new Entry(id, wiki, fields.get("title").getAsString(), status, due, location);
+            } else {
+                throw new IllegalArgumentException("Некорректная запись в итогах: " + id);
             }
-            if (entries.containsKey(id)) throw new IllegalArgumentException("Повторяющаяся задача в итогах");
-            // Null marks a legacy line, which contained only a wiki link.
-            entries.put(id, status);
+            if (entry.status() == Task.Status.OPEN || entries.putIfAbsent(id, entry) != null)
+                throw new IllegalArgumentException("Некорректная задача в итогах: " + id);
         }
         return entries;
     }
 
-    static String write(List<UUID> ids, Function<UUID, String> title, Function<UUID, Task.Status> status) {
+    static String write(List<Entry> entries) {
         var out = new StringBuilder("# ").append(HEADING).append("\n\n");
-        for (UUID id : ids) {
-            out.append("- ").append(Markdown.wiki(id, title.apply(id)))
-                    .append(STATUS).append(status.apply(id).name()).append(END).append('\n');
+        for (var entry : entries) {
+            var fields = new JsonObject();
+            fields.addProperty("title", entry.title());
+            fields.addProperty("status", entry.status().name());
+            if (entry.due() != null) fields.addProperty("due", entry.due().toString());
+            if (!entry.location().equals(Task.ANYWHERE)) fields.addProperty("location", entry.location());
+            out.append("- ").append(entry.wiki()).append(RESULT).append(JSON.toJson(fields)).append(END).append('\n');
         }
         return out.toString();
     }
 
-    static String refreshAliases(String markdown, Function<UUID, String> title) {
-        return Markdown.refreshIndexRows(markdown, line -> {
-            UUID id = link(line);
-            int marker = statusMarker(line);
-            return Markdown.wiki(id, title.apply(id)) + (marker < 0 ? "" : line.substring(marker));
-        });
-    }
+    static UUID link(String line) { return Markdown.link(wiki(line)); }
 
-    static UUID link(String line) {
-        int marker = statusMarker(line);
-        return Markdown.link(marker < 0 ? line : line.substring(0, marker));
-    }
-
-    private static int statusMarker(String line) {
+    private static String wiki(String line) {
         int end = line.indexOf("]]");
-        return end >= 0 && line.startsWith(STATUS, end + 2) ? end + 2 : -1;
+        return end < 0 ? line : line.substring(0, end + 2);
     }
 }

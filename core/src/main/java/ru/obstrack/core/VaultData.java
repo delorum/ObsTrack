@@ -24,9 +24,8 @@ final class VaultData {
     final Map<UUID, Task> tasks = new LinkedHashMap<>();
     final Map<UUID, Trigger> triggers = new LinkedHashMap<>();
     final Map<LocalDate, List<UUID>> plans = new TreeMap<>();
-    final Map<LocalDate, List<UUID>> results = new TreeMap<>();
+    final Map<LocalDate, List<ResultsIndex.Entry>> results = new TreeMap<>();
     final Map<String, String> raw = new HashMap<>();
-    final Map<LocalDate, LinkedHashSet<UUID>> closedByDay = new HashMap<>();
     Map<UUID, ClosedIndex.Entry> closedIndex;
     final Map<UUID, Map<UUID, ClosedIndex.Entry>> recentByTrigger = new HashMap<>();
     final Map<UUID, BacklogIndex.Entry> openIndex = new LinkedHashMap<>();
@@ -62,10 +61,8 @@ final class VaultData {
 
     void setClosedIndex(Map<UUID, ClosedIndex.Entry> entries) {
         closedIndex = Map.copyOf(entries);
-        closedByDay.clear();
         recentByTrigger.clear();
         closedIndex.forEach((id, entry) -> {
-            closedByDay.computeIfAbsent(entry.date(), day -> new LinkedHashSet<>()).add(id);
             if (entry.trigger() != null)
                 recentByTrigger.computeIfAbsent(entry.trigger(), trigger -> new LinkedHashMap<>()).put(id, entry);
         });
@@ -128,19 +125,43 @@ final class VaultData {
         for (UUID id : ids) loadUnindexedTask(id);
     }
 
-    void readResults(LocalDate day) throws IOException {
-        if (results.containsKey(day)) return;
+    List<ResultsIndex.Entry> readResults(LocalDate day) throws IOException {
+        var cached = results.get(day);
+        if (cached != null) return cached;
         String path = Paths.results(day);
-        List<UUID> ids = readDayFile(path, text -> List.copyOf(ResultsIndex.read(text).keySet()));
-        var expected = closedByDay.get(day);
-        if (expected != null && !new LinkedHashSet<>(ids).containsAll(expected))
-            throw needsSync(path, "отсутствуют задачи из Завершенные.md");
-        for (UUID id : ids) {
-            var entry = closedIndex.get(id);
-            LocalDate closedOn = entry == null ? loadTask(id).closedOn() : entry.date();
-            if (!day.equals(closedOn)) throw needsSync(path, "задача закрыта в другой день: " + id);
+        String content = store.read(path);
+        if (content == null) {
+            results.put(day, List.of());
+            return List.of();
         }
-        results.put(day, ids);
+
+        Map<UUID, ResultsIndex.Entry> parsed;
+        try {
+            parsed = ResultsIndex.read(content);
+        } catch (RuntimeException error) {
+            throw needsSync(path, error.getMessage());
+        }
+        var entries = new ArrayList<ResultsIndex.Entry>();
+        for (var entry : parsed.values()) {
+            if (entry.legacy()) {
+                UUID id = entry.id();
+                Task task = tasks.get(id);
+                if (task == null) {
+                    try {
+                        task = file(store, Paths.task(id), text -> Markdown.task(id, text));
+                    } catch (IOException error) {
+                        throw withSyncHint(error);
+                    }
+                }
+                if (!day.equals(task.closedOn())) throw needsSync(path, "задача закрыта в другой день: " + id);
+                entry = ResultsIndex.Entry.from(task).withWiki(entry.wiki());
+            }
+            entries.add(entry);
+        }
+        var snapshot = List.copyOf(entries);
+        results.put(day, snapshot);
+        raw.put(path, content);
+        return snapshot;
     }
 
     void readExpiredPlan(LocalDate day) throws IOException {
@@ -193,18 +214,25 @@ final class VaultData {
         var relocated = data.loadAllTasks(store);
         data.loadTriggers(store);
         var emptyChronicle = new ArrayList<String>();
-        data.loadDays(store, Paths.DAYS, 0, today, emptyChronicle);
-        data.repairIndexes(journal, emptyChronicle, relocated);
+        var resultOrder = new TreeMap<LocalDate, List<UUID>>();
+        data.loadDays(store, Paths.DAYS, 0, today, emptyChronicle, resultOrder);
+        data.repairIndexes(journal, emptyChronicle, relocated, resultOrder);
     }
 
-    private void repairIndexes(Journal journal, List<String> emptyChronicle, List<Task> relocated) throws IOException {
+    private void repairIndexes(Journal journal, List<String> emptyChronicle, List<Task> relocated,
+                               Map<LocalDate, List<UUID>> resultOrder) throws IOException {
         var changes = new LinkedHashMap<String, Journal.Change>();
         var open = new LinkedHashMap<UUID, BacklogIndex.Entry>();
         var closed = new LinkedHashMap<UUID, ClosedIndex.Entry>();
+        var closedByDay = new TreeMap<LocalDate, LinkedHashSet<UUID>>();
         for (Task task : tasks.values()) {
             var entry = ClosedIndex.Entry.from(task);
-            if (entry == null) open.put(task.id(), BacklogIndex.Entry.from(task));
-            else closed.put(task.id(), entry);
+            if (entry == null) {
+                open.put(task.id(), BacklogIndex.Entry.from(task));
+            } else {
+                closed.put(task.id(), entry);
+                closedByDay.computeIfAbsent(task.closedOn(), day -> new LinkedHashSet<>()).add(task.id());
+            }
             for (var relation : task.links().entrySet()) {
                 for (UUID id : relation.getValue()) {
                     Task other = tasks.get(id);
@@ -213,24 +241,24 @@ final class VaultData {
                 }
             }
         }
-        setClosedIndex(closed);
         String oldBacklog = store.read(Paths.BACKLOG);
         repair(changes, Paths.BACKLOG, oldBacklog, BacklogIndex.write(
                 preserveOrder(tryIndex(oldBacklog, BacklogIndex::link), open.keySet()), open::get));
         String oldClosed = store.read(Paths.CLOSED);
-        repair(changes, Paths.CLOSED, oldClosed, ClosedIndex.write(repairedClosedIndex(closed, oldClosed)));
+        repair(changes, Paths.CLOSED, oldClosed, ClosedIndex.write(repairedClosedIndex(closed, oldClosed, resultOrder)));
         for (Task task : relocated) {
             String path = Paths.task(task);
             repair(changes, path, raw.get(path), Markdown.task(task, this::title));
         }
 
-        var allResultDays = new LinkedHashSet<>(results.keySet());
+        var allResultDays = new LinkedHashSet<>(resultOrder.keySet());
         allResultDays.addAll(closedByDay.keySet());
         for (LocalDate day : allResultDays) {
-            var ids = preserveOrder(results.getOrDefault(day, List.of()),
+            var ids = preserveOrder(resultOrder.getOrDefault(day, List.of()),
                     closedByDay.getOrDefault(day, new LinkedHashSet<>()));
+            var entries = ids.stream().map(id -> ResultsIndex.Entry.from(tasks.get(id))).toList();
             String path = Paths.results(day);
-            repair(changes, path, raw.get(path), ids.isEmpty() ? null : ResultsIndex.write(ids, this::title, id -> closed.get(id).status()));
+            repair(changes, path, raw.get(path), entries.isEmpty() ? null : ResultsIndex.write(entries));
         }
         var activePlans = new TreeMap<LocalDate, List<UUID>>();
         for (var entry : plans.entrySet()) {
@@ -244,7 +272,8 @@ final class VaultData {
         journal.commit(List.copyOf(changes.values()), List.of(), emptyChronicle);
     }
 
-    private Map<UUID, ClosedIndex.Entry> repairedClosedIndex(Map<UUID, ClosedIndex.Entry> closed, String markdown) {
+    private Map<UUID, ClosedIndex.Entry> repairedClosedIndex(Map<UUID, ClosedIndex.Entry> closed, String markdown,
+                                                           Map<LocalDate, List<UUID>> resultOrder) {
         if (markdown == null) return ClosedIndex.keepRecent(closed.values());
         Map<UUID, ClosedIndex.Entry> indexed;
         try {
@@ -260,7 +289,7 @@ final class VaultData {
 
         // Day files distinguish previously closed repeats from newly discovered closures.
         var seenInResults = new java.util.HashSet<UUID>();
-        results.values().forEach(seenInResults::addAll);
+        resultOrder.values().forEach(seenInResults::addAll);
         var newClosures = closed.values().stream().filter(entry -> indexedTriggers.contains(entry.trigger())
                 && !indexed.containsKey(entry.id()) && !seenInResults.contains(entry.id()))
                 .sorted(Comparator.comparing(ClosedIndex.Entry::changed).thenComparing(ClosedIndex.Entry::id)).toList();
@@ -351,7 +380,7 @@ final class VaultData {
     }
 
     private void loadDays(Storage store, String parent, int level, LocalDate today,
-                          List<String> emptyChronicle) throws IOException {
+                          List<String> emptyChronicle, Map<LocalDate, List<UUID>> resultOrder) throws IOException {
         String[] parts = {"[0-9]{4}", "[1-4]", "(0[1-9]|1[0-2])-[а-я]+", "[0-9]{4}-[0-9]{1,2}-неделя"};
         var entries = optionalChildren(store, parent);
         if (level > 0 && entries.isEmpty()) emptyChronicle.add(parent);
@@ -361,7 +390,7 @@ final class VaultData {
             if (child.getValue() != Storage.Kind.DIRECTORY) throw invalid(path, "ожидается папка хроники");
             if (level < parts.length) {
                 if (!name.matches(parts[level])) throw invalid(path, "неверное имя папки хроники");
-                loadDays(store, path, level + 1, today, emptyChronicle);
+                loadDays(store, path, level + 1, today, emptyChronicle, resultOrder);
             } else {
                 LocalDate date;
                 try {
@@ -371,13 +400,13 @@ final class VaultData {
                     throw invalid(path, "неверная дата");
                 }
                 if (!Paths.plan(date).startsWith(path + "/")) throw invalid(path, "дата в неверной папке");
-                scanDay(store, path, date, today, emptyChronicle);
+                scanDay(store, path, date, today, emptyChronicle, resultOrder);
             }
         }
     }
 
     private void scanDay(Storage store, String parent, LocalDate date, LocalDate today,
-                         List<String> emptyChronicle) throws IOException {
+                         List<String> emptyChronicle, Map<LocalDate, List<UUID>> resultOrder) throws IOException {
         var entries = children(store, parent);
         if (entries.isEmpty()) emptyChronicle.add(parent);
         for (var child : entries.entrySet()) {
@@ -388,7 +417,7 @@ final class VaultData {
                     if (date.isBefore(today)) plans.put(date, file(store, path, text -> List.<UUID>of()));
                     else plans.put(date, file(store, path, text -> Markdown.index(text, PLAN_HEADING)));
                 }
-                case "Итоги.md" -> results.put(date, file(store, path, text -> tryIndex(text, ResultsIndex::link)));
+                case "Итоги.md" -> resultOrder.put(date, file(store, path, text -> tryIndex(text, ResultsIndex::link)));
                 default -> throw invalid(path, "неизвестный файл");
             }
         }

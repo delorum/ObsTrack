@@ -38,10 +38,9 @@ public final class CalendarCounts {
         if (!date.isAfter(today) && children.containsKey("Итоги.md")) {
             String markdown = storage.read(Paths.results(date));
             if (markdown != null) {
-                var statuses = ResultsIndex.read(markdown).values();
-                if (statuses.contains(null)) return new DayCounts(planned, 0, 0, true);
-                for (Task.Status status : statuses) {
-                    if (status == Task.Status.DONE) solved++;
+                for (var entry : ResultsIndex.read(markdown).values()) {
+                    if (entry.status() == null) return new DayCounts(planned, 0, 0, true);
+                    if (entry.status() == Task.Status.DONE) solved++;
                     else other++;
                 }
             }

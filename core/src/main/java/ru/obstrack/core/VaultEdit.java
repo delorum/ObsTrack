@@ -17,7 +17,7 @@ final class VaultEdit {
     private final Map<UUID, Trigger> triggers = new LinkedHashMap<>();
     private final Map<LocalDate, List<UUID>> plans = new LinkedHashMap<>();
     private final java.util.Set<LocalDate> expiredPlans = new java.util.HashSet<>();
-    private final Map<LocalDate, List<UUID>> results = new LinkedHashMap<>();
+    private final Map<LocalDate, List<ResultsIndex.Entry>> results = new LinkedHashMap<>();
     private final List<Journal.Change> writes = new ArrayList<>();
     private List<UUID> backlog;
     private List<String> locations;
@@ -52,10 +52,11 @@ final class VaultEdit {
         LocalDate oldDate = old == null ? null : old.closedOn();
         LocalDate newDate = updated.closedOn();
         if (!Objects.equals(oldDate, newDate)) {
-            if (oldDate != null) dayResults(oldDate).remove(updated.id());
-            if (newDate != null) dayResults(newDate).add(0, updated.id());
-        } else if (newDate != null && old.status() != updated.status()) {
-            dayResults(newDate);
+            if (oldDate != null) dayResults(oldDate).removeIf(entry -> entry.id().equals(updated.id()));
+            if (newDate != null) dayResults(newDate).add(0, ResultsIndex.Entry.from(updated));
+        } else if (newDate != null) {
+            var summary = ResultsIndex.Entry.from(updated);
+            if (!summary.equals(ResultsIndex.Entry.from(old))) replaceDayResult(newDate, summary);
         }
         if (isOpen && !Objects.equals(BacklogIndex.Entry.from(updated), data.openIndex.get(updated.id()))) backlog();
     }
@@ -84,10 +85,8 @@ final class VaultEdit {
             String content = data.raw.get(path);
             if (content != null) write(path, Markdown.refreshIndexAliases(content, this::title));
         }
-        data.readResults(date);
-        String path = Paths.results(date);
-        String content = data.raw.get(path);
-        if (content != null) write(path, ResultsIndex.refreshAliases(content, this::title));
+        var entries = data.readResults(date);
+        if (!entries.isEmpty()) results.put(date, entries.stream().map(ResultsIndex.Entry::refreshAlias).toList());
     }
 
     void move(UUID id, UUID target, LocalDate date) {
@@ -148,8 +147,8 @@ final class VaultEdit {
         if (locations != null) write(Paths.LOCATIONS, Markdown.locations(locations));
         plans.forEach((date, ids) -> write(Paths.plan(date), ids.isEmpty() ? null
                 : Markdown.index(VaultData.PLAN_HEADING, ids, this::title)));
-        results.forEach((date, ids) -> write(Paths.results(date), ids.isEmpty() ? null
-                : ResultsIndex.write(ids, this::title, this::closedStatus)));
+        results.forEach((date, entries) -> write(Paths.results(date), entries.isEmpty() ? null
+                : ResultsIndex.write(entries)));
         journal.commit(writes);
         data.tasks.putAll(changed);
         for (Task task : changed.values()) {
@@ -172,7 +171,7 @@ final class VaultEdit {
         }
     }
 
-    private Map<UUID, ClosedIndex.Entry> updatedClosedIndex() throws IOException {
+    private Map<UUID, ClosedIndex.Entry> updatedClosedIndex() {
         Map<UUID, ClosedIndex.Entry> updated = null;
         var repeatChanges = new HashMap<UUID, Map<UUID, ClosedIndex.Entry>>();
         for (Task task : changed.values()) {
@@ -195,11 +194,7 @@ final class VaultEdit {
                     repeats.put(id, after);
                 } else {
                     var evicted = ClosedIndex.addRepeat(repeats, after);
-                    if (evicted != null) {
-                        if (data.results.containsKey(evicted.date()) && !changed.containsKey(evicted.id()))
-                            data.loadTask(evicted.id());
-                        updated.remove(evicted.id());
-                    }
+                    if (evicted != null) updated.remove(evicted.id());
                 }
             }
 
@@ -214,7 +209,7 @@ final class VaultEdit {
         if (!Objects.equals(previous, value)) writes.add(new Journal.Change(path, previous, value));
     }
 
-    private static void update(Map<LocalDate, List<UUID>> target, Map<LocalDate, List<UUID>> values) {
+    private static <T> void update(Map<LocalDate, List<T>> target, Map<LocalDate, List<T>> values) {
         values.forEach((date, ids) -> {
             if (ids.isEmpty()) target.remove(date);
             else target.put(date, List.copyOf(ids));
@@ -247,13 +242,6 @@ final class VaultEdit {
         changed.put(other, target.relate(relation.reverse(), id, add));
     }
 
-    private Task.Status closedStatus(UUID id) {
-        Task updated = changed.get(id);
-        if (updated != null) return updated.status();
-        var entry = data.closedIndex.get(id);
-        return entry == null ? data.tasks.get(id).status() : entry.status();
-    }
-
     private String title(UUID id) {
         Task updated = changed.get(id);
         return updated == null ? data.title(id) : updated.title();
@@ -266,13 +254,26 @@ final class VaultEdit {
         return backlog;
     }
 
-    private List<UUID> dayResults(LocalDate day) throws IOException {
+    private void replaceDayResult(LocalDate date, ResultsIndex.Entry summary) throws IOException {
+        var entries = dayResults(date);
+        for (int i = 0; i < entries.size(); i++) {
+            var entry = entries.get(i);
+            if (entry.id().equals(summary.id())) {
+                // Refresh the visible wiki alias the next time this day is opened.
+                entries.set(i, summary.withWiki(entry.wiki()));
+                return;
+            }
+        }
+        entries.add(0, summary);
+    }
+
+    private List<ResultsIndex.Entry> dayResults(LocalDate day) throws IOException {
         data.readResults(day);
         return list(results, data.results, day);
     }
 
-    private static List<UUID> list(Map<LocalDate, List<UUID>> changes,
-                                   Map<LocalDate, List<UUID>> existing, LocalDate date) {
+    private static <T> List<T> list(Map<LocalDate, List<T>> changes,
+                                   Map<LocalDate, List<T>> existing, LocalDate date) {
         return changes.computeIfAbsent(date, key -> new ArrayList<>(existing.getOrDefault(key, List.of())));
     }
 }

@@ -71,8 +71,9 @@ public final class TrackRepositoryTest {
 
         reopen();
         repo.status(first.id(), Task.Status.CANCELLED, earlier, NOW);
-        assertEquals(Map.of(moved.id(), Task.Status.DONE, first.id(), Task.Status.CANCELLED),
-                ResultsIndex.read(vault.read(Paths.results(earlier))));
+        var entries = ResultsIndex.read(vault.read(Paths.results(earlier)));
+        assertEquals(Task.Status.DONE, entries.get(moved.id()).status());
+        assertEquals(Task.Status.CANCELLED, entries.get(first.id()).status());
     }
 
     @Test public void coldOpenUsesIndexesAndLoadsOnlyRequestedDayAndCard() throws Exception {
@@ -105,6 +106,63 @@ public final class TrackRepositoryTest {
         vault.write(path, vault.read(path).replace("## Подробности\n\n", "## Подробности\n\nВнешнее изменение\n"));
         assertTrue(repo.task(archived.id()).details().contains("Внешнее изменение"));
         assertTrue(vault.readFiles.contains(path));
+    }
+
+    @Test public void closedDayCardsUseOnlyTheirOwnResultsFile() throws Exception {
+        var yesterday = TODAY.minusDays(1);
+        var due = TODAY.plusDays(2);
+        var solved = create("Сделано [точно] | проверка", "Дача", due, null);
+        var cancelled = create("Отменено в этот день", "Работа", null, null);
+        repo.status(solved.id(), Task.Status.DONE, yesterday, NOW);
+        repo.status(cancelled.id(), Task.Status.CANCELLED, yesterday, NOW);
+        var index = ClosedIndex.read(vault.read(Paths.CLOSED));
+        var stale = index.get(cancelled.id());
+        index.put(cancelled.id(), new ClosedIndex.Entry(cancelled.id(), "Устаревший заголовок", Task.Status.DONE,
+                TODAY, null, due, Task.ANYWHERE, stale.changed()));
+        index.remove(solved.id());
+        vault.write(Paths.CLOSED, ClosedIndex.write(index));
+        vault.delete(Paths.task(solved));
+        vault.delete(Paths.task(cancelled));
+
+        reopen();
+        vault.readFiles.clear();
+        vault.listedDirectories.clear();
+        vault.written.clear();
+        assertEquals(List.of(
+                new Board.Card(cancelled.id(), cancelled.title(), Task.Status.CANCELLED, null, null, "Работа", null),
+                new Board.Card(solved.id(), solved.title(), Task.Status.DONE, due, null, "Дача", null)), closed(yesterday));
+        assertEquals(List.of(Paths.results(yesterday)), vault.readFiles);
+        assertTrue(vault.listedDirectories.isEmpty());
+        assertTrue(vault.written.isEmpty());
+    }
+
+    @Test public void openingLegacyResultsAddsCardFieldsFromTheirTaskNotes() throws Exception {
+        var yesterday = TODAY.minusDays(1);
+        var due = TODAY.plusDays(2);
+        var solved = create("Старая строка со статусом", "Дача", due, null);
+        var cancelled = create("Старая строка без статуса");
+        repo.status(solved.id(), Task.Status.DONE, yesterday, NOW);
+        repo.status(cancelled.id(), Task.Status.CANCELLED, yesterday, NOW);
+        String path = Paths.results(yesterday);
+        vault.write(path, "# Итоги\n\n- " + Markdown.wiki(solved.id(), solved.title())
+                + " <!-- obstrack:status DONE -->\n- " + Markdown.wiki(cancelled.id(), cancelled.title()) + "\n");
+        vault.write(Paths.CLOSED, ClosedIndex.write(Map.of()));
+
+        reopen();
+        vault.readFiles.clear();
+        assertEquals(List.of(solved.id(), cancelled.id()), ids(closed(yesterday)));
+        assertTrue(vault.readFiles.containsAll(List.of(path, Paths.task(solved), Paths.task(cancelled))));
+        assertFalse(vault.readFiles.contains(Paths.CLOSED));
+        var updated = ResultsIndex.read(vault.read(path));
+        assertEquals(due, updated.get(solved.id()).due());
+        assertEquals("Дача", updated.get(solved.id()).location());
+        assertEquals(Task.Status.CANCELLED, updated.get(cancelled.id()).status());
+        assertEquals(new CalendarCounts.DayCounts(0, 1, 1), calendarCounts(yesterday, TODAY));
+
+        reopen();
+        vault.readFiles.clear();
+        assertEquals(List.of(solved.id(), cancelled.id()), ids(closed(yesterday)));
+        assertEquals(List.of(path), vault.readFiles);
     }
 
     @Test public void synchronizeMigratesAndRepairsBacklogResultsAndPlanIndex() throws Exception {
@@ -1022,7 +1080,6 @@ public final class TrackRepositoryTest {
         vault.write(Paths.results(TODAY), Markdown.index(ResultsIndex.HEADING, List.of(solved.id(), cancelled.id()),
                 id -> id.equals(solved.id()) ? solved.title() : cancelled.title()));
         reopen();
-        assertEquals(List.of(solved.id(), cancelled.id()), cardIds(closed(TODAY)));
         vault.readFiles.clear();
 
         assertEquals(new CalendarCounts.DayCounts(0, 0, 0, true), calendarCounts(TODAY, TODAY));
@@ -1031,8 +1088,8 @@ public final class TrackRepositoryTest {
         repo.synchronize(TODAY);
         var entries = ResultsIndex.read(vault.read(Paths.results(TODAY)));
         assertEquals(List.of(solved.id(), cancelled.id()), List.copyOf(entries.keySet()));
-        assertEquals(Task.Status.DONE, entries.get(solved.id()));
-        assertEquals(Task.Status.CANCELLED, entries.get(cancelled.id()));
+        assertEquals(Task.Status.DONE, entries.get(solved.id()).status());
+        assertEquals(Task.Status.CANCELLED, entries.get(cancelled.id()).status());
         assertEquals(new CalendarCounts.DayCounts(0, 1, 1), calendarCounts(TODAY, TODAY));
     }
 
@@ -1043,8 +1100,9 @@ public final class TrackRepositoryTest {
         assertEquals(new CalendarCounts.DayCounts(0, 0, 1), calendarCounts(TODAY, TODAY));
 
         Task stored = repo.task(item.id());
-        Task renamed = stored.edit("Новая подпись", stored.details(), stored.motivation(), stored.due(), stored.after(),
-                stored.location(), stored.comments(), stored.links());
+        var due = TODAY.plusDays(2);
+        Task renamed = stored.edit("Новая подпись", stored.details(), stored.motivation(), due, stored.after(),
+                "Дача", stored.comments(), stored.links());
         repo.save(stored, renamed, null, NOW.plusMinutes(2));
         String oldResults = vault.read(Paths.results(TODAY));
         assertTrue(oldResults.contains("|Старая подпись]]"));
@@ -1052,7 +1110,10 @@ public final class TrackRepositoryTest {
         repo.openDay(TODAY, TODAY);
         String newResults = vault.read(Paths.results(TODAY));
         assertTrue(newResults.contains("|Новая подпись]]"));
-        assertEquals(Task.Status.DUPLICATE, ResultsIndex.read(newResults).get(item.id()));
+        var entry = ResultsIndex.read(newResults).get(item.id());
+        assertEquals(Task.Status.DUPLICATE, entry.status());
+        assertEquals(due, entry.due());
+        assertEquals("Дача", entry.location());
     }
 
     @Test public void linkSearchFindsClosedExactMatchesAheadOfOpenPrefixes() throws Exception {

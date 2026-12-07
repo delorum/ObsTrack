@@ -20,7 +20,7 @@ public final class Board {
     private final Map<UUID, BacklogIndex.Entry> openIndex;
     private final List<UUID> backlog;
     private final Map<LocalDate, List<UUID>> plans;
-    private final Map<LocalDate, List<UUID>> results;
+    private final Map<LocalDate, List<ResultsIndex.Entry>> results;
     private final Map<UUID, List<LocalDate>> upcoming;
     private final Map<UUID, String> titles;
     private final Map<UUID, ClosedIndex.Entry> closedIndex;
@@ -83,7 +83,9 @@ public final class Board {
     }
 
     public List<Card> closed(LocalDate date) {
-        return results.getOrDefault(date, List.of()).stream().map(this::card).collect(toList());
+        return results.getOrDefault(date, List.of()).stream().map(entry -> new Card(entry.id(), entry.title(),
+                entry.status(), entry.due(), null, locations.contains(entry.location()) ? entry.location() : Task.ANYWHERE,
+                tasks.get(entry.id()))).collect(toList());
     }
 
     public record DayView(boolean past, List<Card> planned, List<Card> finished) {}
