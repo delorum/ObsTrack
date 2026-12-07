@@ -206,10 +206,10 @@ public final class MainActivity extends AppCompatActivity implements BoardScreen
 
     @Override public void edit(Card card, LocalDate openedDay) {
         if (busy || board == null) return;
-        if (card != null && card.task() == null) {
-            loadDetails(card, () -> openEditor(board.task(card.id()), openedDay));
+        if (card == null) {
+            openEditor(null, openedDay);
         } else {
-            openEditor(card == null ? null : card.task(), openedDay);
+            mutate(repo -> repo.taskForEditor(card.id()), () -> openEditor(board.task(card.id()), openedDay));
         }
     }
 

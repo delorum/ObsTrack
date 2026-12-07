@@ -4,7 +4,6 @@ import java.io.IOException;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -30,6 +29,9 @@ public final class TrackRepository {
         var children = VaultData.trackedChildren(storage, Paths.ROOT);
         if (children == null || children.isEmpty()) initialize();
         data = VaultData.loadIndexed(storage);
+        var edit = new VaultEdit(data, journal);
+        edit.compactClosedIndex();
+        edit.commit();
     }
 
     public void synchronize(LocalDate today) throws IOException {
@@ -40,6 +42,15 @@ public final class TrackRepository {
 
     public Task task(UUID id) throws IOException {
         return data.loadTask(id);
+    }
+
+    public Task taskForEditor(UUID id) throws IOException {
+        var task = task(id);
+        for (var ids : task.links().values())
+            for (UUID linked : ids)
+                if (!data.openIndex.containsKey(linked) && !data.closedIndex.containsKey(linked))
+                    data.loadTask(linked);
+        return task;
     }
 
     private void initialize() throws IOException {
@@ -97,12 +108,8 @@ public final class TrackRepository {
         edit.put(updated);
         if (original != null && original.status() == Task.Status.OPEN && updated.status() != Task.Status.OPEN) {
             var trigger = data.triggers.get(updated.trigger());
-            if (trigger != null && !edit.hasOpenTrigger(trigger.id(), null)) {
-                LocalDate completed = lastDone(trigger);
-                if (updated.status() == Task.Status.DONE && (completed == null || updated.closedOn().isAfter(completed)))
-                    completed = updated.closedOn();
-                addOccurrence(edit, trigger, completed, now);
-            }
+            if (trigger != null && !edit.hasOpenTrigger(trigger.id(), null))
+                addOccurrence(edit, trigger, edit.lastCompletion(trigger), now);
         }
         edit.commit();
     }
@@ -155,7 +162,7 @@ public final class TrackRepository {
         if (!data.locations.contains(trigger.location())) throw new IOException("Местоположение больше не существует");
         var edit = new VaultEdit(data, journal);
         edit.trigger(trigger.id(), trigger);
-        if (!edit.hasOpenTrigger(trigger.id(), null)) addOccurrence(edit, trigger, lastDone(trigger), now);
+        if (!edit.hasOpenTrigger(trigger.id(), null)) addOccurrence(edit, trigger, edit.lastCompletion(trigger), now);
         edit.commit();
     }
 
@@ -202,32 +209,20 @@ public final class TrackRepository {
             return new Refresh(cancelled, 0);
         }
 
-        var lastDone = new HashMap<UUID, LocalDate>();
-        for (var entry : data.closedIndex.values()) {
-            if (entry.trigger() != null && entry.status() == Task.Status.DONE)
-                lastDone.merge(entry.trigger(), entry.date(), (left, right) -> left.isAfter(right) ? left : right);
-        }
         int added = 0;
         for (Trigger trigger : data.triggers.values()) {
             if (openTriggers.contains(trigger.id())) continue;
-            addOccurrence(edit, trigger, lastDone.get(trigger.id()), now);
+            addOccurrence(edit, trigger, edit.lastCompletion(trigger), now);
             added++;
         }
         edit.commit();
         return new Refresh(cancelled, added);
     }
 
-    private LocalDate lastDone(Trigger trigger) {
-        if (trigger.mode() == Trigger.Mode.CALENDAR) return null;
-        return data.closedIndex.values().stream()
-                .filter(entry -> trigger.id().equals(entry.trigger()) && entry.status() == Task.Status.DONE)
-                .map(ClosedIndex.Entry::date).max(LocalDate::compareTo).orElse(null);
-    }
-
-    private static void addOccurrence(VaultEdit edit, Trigger trigger, LocalDate lastDone,
+    private static void addOccurrence(VaultEdit edit, Trigger trigger, LocalDate lastCompletion,
                                       OffsetDateTime now) throws IOException {
         var today = now.toLocalDate();
-        LocalDate slot = trigger.nextSlot(today, lastDone, edit::containsTask);
+        LocalDate slot = trigger.nextSlot(today, lastCompletion, edit::containsTask);
         LocalDate planned = slot.isBefore(today) ? today : slot;
         LocalDate dueStart = trigger.mode() == Trigger.Mode.AFTER_DONE ? planned : slot;
         LocalDate due = trigger.deadlineDays() == null ? null : dueStart.plusDays(trigger.deadlineDays());

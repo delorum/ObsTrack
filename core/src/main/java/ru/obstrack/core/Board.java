@@ -24,6 +24,7 @@ public final class Board {
     private final Map<UUID, List<LocalDate>> upcoming;
     private final Map<UUID, String> titles;
     private final Map<UUID, ClosedIndex.Entry> closedIndex;
+    private final Map<UUID, ClosedIndex.Entry> displayedArchive = new HashMap<>();
     private final LocalDate today;
     public final List<String> locations;
     public final List<Trigger> triggers;
@@ -38,6 +39,12 @@ public final class Board {
         locations = List.copyOf(data.locations);
         triggers = data.triggers.values().stream().sorted(Comparator.comparing(Trigger::title)).collect(toList());
         closedIndex = data.closedIndex;
+        for (var ids : results.values())
+            for (UUID id : ids)
+                if (!closedIndex.containsKey(id) && !tasks.containsKey(id)) {
+                    var entry = data.knownClosed(id);
+                    if (entry != null) displayedArchive.put(id, entry);
+                }
         titles = new HashMap<>();
         for (UUID id : backlog) titles.put(id, normalize(openIndex.get(id).title()));
         data.closedIndex.forEach((id, entry) -> titles.put(id, normalize(entry.title())));
@@ -62,9 +69,12 @@ public final class Board {
         var open = openIndex.get(id);
         if (open != null)
             return new Card(id, open.title(), Task.Status.OPEN, open.due(), open.after(), open.location(), tasks.get(id));
-        var entry = closedIndex.get(id);
-        return entry == null ? null : new Card(id, entry.title(), entry.status(),
-                entry.due(), null, entry.location(), tasks.get(id));
+        var entry = closedIndex.getOrDefault(id, displayedArchive.get(id));
+        var task = tasks.get(id);
+        if (entry != null)
+            return new Card(id, entry.title(), entry.status(), entry.due(), null, entry.location(), task);
+        return task == null ? null
+                : new Card(id, task.title(), task.status(), task.due(), null, task.location(), task);
     }
 
     public List<LocalDate> upcoming(UUID id) { return upcoming.getOrDefault(id, List.of()); }

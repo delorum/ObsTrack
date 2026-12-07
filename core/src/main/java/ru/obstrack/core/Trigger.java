@@ -1,10 +1,10 @@
 package ru.obstrack.core;
 
+import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.time.LocalDate;
 import java.time.temporal.ChronoUnit;
 import java.util.UUID;
-import java.util.function.Predicate;
 
 public record Trigger(UUID id, String title, String location, Mode mode, Unit unit, int interval,
                       LocalDate start, Integer deadlineDays, Integer afterDays, String details, String motivation) {
@@ -45,16 +45,21 @@ public record Trigger(UUID id, String title, String location, Mode mode, Unit un
             throw new IllegalArgumentException("Введите для «Сделать после» число от нуля");
     }
 
-    LocalDate nextSlot(LocalDate today, LocalDate lastDone, Predicate<UUID> used) {
+    @FunctionalInterface
+    interface ExistingOccurrence {
+        boolean contains(UUID id) throws IOException;
+    }
+
+    LocalDate nextSlot(LocalDate today, LocalDate lastCompletion, ExistingOccurrence used) throws IOException {
         if (mode == Mode.AFTER_DONE) {
-            LocalDate slot = lastDone == null ? start : lastDone.plus(interval, unit.chrono);
-            while (used.test(occurrence(slot))) slot = slot.plus(interval, unit.chrono);
+            LocalDate slot = lastCompletion == null ? start : lastCompletion.plus(interval, unit.chrono);
+            while (used.contains(occurrence(slot))) slot = slot.plus(interval, unit.chrono);
             return slot;
         }
 
         long period = today.isBefore(start) ? 0 : calendarPeriod(today);
         LocalDate slot = calendarSlot(period);
-        while ((deadlineDays != null && today.isAfter(slot.plusDays(deadlineDays))) || used.test(occurrence(slot)))
+        while ((deadlineDays != null && today.isAfter(slot.plusDays(deadlineDays))) || used.contains(occurrence(slot)))
             slot = calendarSlot(++period);
         return slot;
     }

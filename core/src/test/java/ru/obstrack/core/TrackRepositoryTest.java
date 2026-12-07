@@ -234,10 +234,167 @@ public final class TrackRepositoryTest {
         var next = byTrigger(trigger.id()).get(0);
         assertEquals(List.of(next.id()), ids(board().planned(TODAY.plusDays(7))));
 
-        repo.status(next.id(), Task.Status.CANCELLED, TODAY, NOW);
+        var cancelled = NOW.plusDays(2);
+        repo.status(next.id(), Task.Status.CANCELLED, cancelled.toLocalDate(), cancelled);
         var replacement = byTrigger(trigger.id()).get(0);
-        assertEquals(List.of(replacement.id()), ids(board().planned(TODAY.plusDays(14))));
-        assertEquals(new TrackRepository.Refresh(0, 0), repo.refresh(NOW));
+        assertEquals(trigger.occurrence(TODAY.plusDays(9)), replacement.id());
+        assertEquals(List.of(replacement.id()), ids(board().planned(TODAY.plusDays(9))));
+        assertEquals(new TrackRepository.Refresh(0, 0), repo.refresh(cancelled));
+    }
+
+    @Test public void repeatIndexRetainsFivePerTriggerWithoutChangingTheirOriginalHistory() throws Exception {
+        var trigger = new Trigger(UUID.randomUUID(), "Регулярная", "Дача", Trigger.Mode.CALENDAR,
+                Trigger.Unit.DAYS, 1, TODAY, null);
+        var other = new Trigger(UUID.randomUUID(), trigger.title(), Task.ANYWHERE, Trigger.Mode.CALENDAR,
+                Trigger.Unit.DAYS, 1, TODAY, null);
+        var oneOff = create(trigger.title());
+        repo.saveTrigger(trigger, NOW);
+        repo.saveTrigger(other, NOW);
+        var source = create("Связанная задача");
+        var firstId = trigger.occurrence(TODAY);
+        repo.save(source, source.relate(Task.Relation.RELATED, firstId, true), null, NOW);
+        repo.status(oneOff.id(), Task.Status.DONE, TODAY, NOW);
+        var firstOfOther = other.occurrence(TODAY);
+        repo.status(firstOfOther, Task.Status.DONE, TODAY, NOW);
+        repo.status(firstId, Task.Status.DONE, TODAY, NOW);
+        var history = new java.util.LinkedHashMap<String, String>();
+        history.put(Paths.task(firstId), vault.files.get(Paths.task(firstId)));
+        history.put(Paths.results(TODAY), vault.files.get(Paths.results(TODAY)));
+
+        for (int day = 1; day < 7; day++) {
+            var date = TODAY.plusDays(day);
+            var id = trigger.occurrence(date);
+            repo.status(id, Task.Status.DONE, date, NOW.plusDays(day));
+            history.put(Paths.task(id), vault.files.get(Paths.task(id)));
+            history.put(Paths.results(date), vault.files.get(Paths.results(date)));
+        }
+        var primary = ClosedIndex.read(vault.read(Paths.CLOSED));
+        var overflow = ClosedIndex.read(vault.read(Paths.repeatArchive(trigger.id())));
+        var secondId = trigger.occurrence(TODAY.plusDays(1));
+        assertEquals(Set.of(firstId, secondId), overflow.keySet());
+        assertEquals(7, primary.size());
+        assertTrue(primary.keySet().containsAll(Set.of(oneOff.id(), firstOfOther)));
+        assertFalse(primary.containsKey(firstId));
+        assertFalse(primary.containsKey(secondId));
+        history.forEach((path, content) -> assertEquals(path, content, vault.files.get(path)));
+
+        vault.readFiles.clear();
+        vault.listedDirectories.clear();
+        var later = NOW.plusDays(7);
+        reopen();
+        assertEquals(List.of(Paths.ROOT, Paths.TRIGGERS), vault.listedDirectories);
+        repo.refresh(later);
+        assertFalse(vault.listedDirectories.contains(Paths.REPEAT_ARCHIVE));
+        assertTrue(vault.readFiles.stream().noneMatch(path -> path.startsWith(Paths.REPEAT_ARCHIVE + "/")
+                || path.startsWith(Paths.TASKS + "/") || path.endsWith("/Итоги.md")));
+        assertEquals(new CalendarCounts.DayCounts(0, 3, 0), calendarCounts(TODAY, later.toLocalDate()));
+        repo.taskForEditor(source.id());
+        assertEquals(firstId, board().card(firstId).id());
+        assertEquals(trigger.title(), board().card(firstId).title());
+        var search = ids(board().searchLinks(trigger.title(), source.id(), Set.of()));
+        assertFalse(search.contains(firstId));
+        assertFalse(search.contains(secondId));
+        assertTrue(search.containsAll(Set.of(oneOff.id(), firstOfOther, trigger.occurrence(TODAY.plusDays(6)))));
+        repo.openDay(TODAY, later.toLocalDate());
+        assertTrue(ids(board().closed(TODAY)).contains(firstId));
+
+        repo.synchronize(later.toLocalDate());
+        assertEquals(primary, ClosedIndex.read(vault.read(Paths.CLOSED)));
+        assertEquals(overflow, ClosedIndex.read(vault.read(Paths.repeatArchive(trigger.id()))));
+        history.forEach((path, content) -> assertEquals(path, content, vault.files.get(path)));
+
+        // A date correction sends a recent repeat to the archive and promotes the next most recent one.
+        var corrected = trigger.occurrence(TODAY.plusDays(6));
+        repo.status(corrected, Task.Status.DONE, TODAY.minusDays(1), later);
+        var updated = ClosedIndex.read(vault.read(Paths.CLOSED));
+        assertFalse(updated.containsKey(corrected));
+        assertTrue(updated.containsKey(secondId));
+        assertEquals(List.of(corrected), ids(closed(TODAY.minusDays(1))));
+    }
+
+    @Test public void openingAnOldIndexCompactsRepeatsWithoutReadingTaskOrDayFiles() throws Exception {
+        var trigger = UUID.randomUUID();
+        for (int day = 0; day < 7; day++) {
+            var time = NOW.plusDays(day);
+            var task = Task.create(UUID.randomUUID(), "Старый повтор", Task.ANYWHERE, time, null, trigger);
+            repo.save(null, task, null, time);
+            repo.status(task.id(), Task.Status.DONE, time.toLocalDate(), time);
+        }
+        var archivePath = Paths.repeatArchive(trigger);
+        var oldIndex = ClosedIndex.read(vault.read(Paths.CLOSED));
+        oldIndex.putAll(ClosedIndex.read(vault.read(archivePath)));
+        var legacy = ClosedIndex.write(oldIndex).replaceAll(",\"status_changed\":\"[^\"]+\"", "");
+        vault.write(Paths.CLOSED, legacy);
+        vault.delete(archivePath);
+        vault.readFiles.clear();
+        vault.listedDirectories.clear();
+
+        reopen();
+
+        assertEquals(List.of(Paths.ROOT, Paths.TRIGGERS), vault.listedDirectories);
+        assertTrue(vault.readFiles.stream()
+                .noneMatch(path -> path.startsWith(Paths.TASKS + "/") || path.startsWith(Paths.DAYS + "/")));
+        assertEquals(5, ClosedIndex.read(vault.read(Paths.CLOSED)).size());
+        assertEquals(2, ClosedIndex.read(vault.read(archivePath)).size());
+        repo.openDay(TODAY, TODAY.plusDays(7));
+        assertEquals("Старый повтор", board().closed(TODAY).get(0).title());
+    }
+
+    @Test public void expiredRepeatUsesCancellationDateForTheNextPlan() throws Exception {
+        var trigger = new Trigger(UUID.randomUUID(), "Срок повторения", Task.ANYWHERE, Trigger.Mode.AFTER_DONE,
+                Trigger.Unit.DAYS, 7, TODAY, 0);
+        repo.saveTrigger(trigger, NOW);
+        var cancelled = NOW.plusDays(2);
+        assertEquals(new TrackRepository.Refresh(1, 1), repo.refresh(cancelled));
+        assertEquals(Task.Status.CANCELLED, repo.task(trigger.occurrence(TODAY)).status());
+        var next = byTrigger(trigger.id()).get(0);
+        assertEquals(TODAY.plusDays(9), next.due());
+        assertEquals(List.of(next.id()), ids(board().planned(TODAY.plusDays(9))));
+    }
+
+    @Test public void completionOlderThanFiveDuplicatesRemainsUsable() throws Exception {
+        var trigger = new Trigger(UUID.randomUUID(), "Старое закрытие", Task.ANYWHERE, Trigger.Mode.AFTER_DONE,
+                Trigger.Unit.DAYS, 20, TODAY, null);
+        for (int day = 0; day < 6; day++) {
+            var time = NOW.plusDays(day);
+            var task = Task.create(trigger.occurrence(time.toLocalDate()), trigger.title(), Task.ANYWHERE,
+                    time, null, trigger.id());
+            repo.save(null, task, null, time);
+            repo.status(task.id(), day == 0 ? Task.Status.CANCELLED : Task.Status.DUPLICATE,
+                    time.toLocalDate(), time);
+        }
+        reopen();
+        repo.saveTrigger(trigger, NOW.plusDays(6));
+        var next = byTrigger(trigger.id()).get(0);
+        assertEquals(trigger.occurrence(TODAY.plusDays(20)), next.id());
+        assertEquals(List.of(next.id()), ids(board().planned(TODAY.plusDays(20))));
+    }
+
+    @Test public void calendarRepeatSkipsAnArchivedOccurrenceAndArchiveWritesRecover() throws Exception {
+        var trigger = new Trigger(UUID.randomUUID(), "Проверка архива", Task.ANYWHERE, Trigger.Mode.CALENDAR,
+                Trigger.Unit.DAYS, 1, TODAY, null);
+        var firstId = trigger.occurrence(TODAY);
+        for (int day = 0; day < 6; day++) {
+            // Complete these early, so the calendar still starts at the oldest occurrence.
+            var time = NOW.plusMinutes(day);
+            var id = trigger.occurrence(TODAY.plusDays(day));
+            var task = Task.create(id, trigger.title(), Task.ANYWHERE, time, null, trigger.id());
+            repo.save(null, task, null, time);
+            if (day == 5) vault.failing = Paths.repeatArchive(trigger.id());
+            if (day < 5) repo.status(id, Task.Status.DONE, TODAY, time);
+            else assertThrows(IOException.class, () -> repo.status(id, Task.Status.DONE, TODAY, time));
+        }
+
+        assertNotNull(vault.payload);
+        vault.failing = null;
+        reopen();
+        assertNull(vault.payload);
+        assertEquals(Set.of(firstId), ClosedIndex.read(vault.read(Paths.repeatArchive(trigger.id()))).keySet());
+        assertEquals(6, ResultsIndex.read(vault.read(Paths.results(TODAY))).size());
+        repo.saveTrigger(trigger, NOW.plusMinutes(6));
+        var nextId = trigger.occurrence(TODAY.plusDays(6));
+        assertEquals(nextId, byTrigger(trigger.id()).get(0).id());
+        assertEquals(Task.Status.DONE, repo.task(firstId).status());
     }
 
     @Test public void refreshCreatesMissingLegacyTriggerWithTodayAsTheEarliestPlan() throws Exception {
@@ -931,7 +1088,7 @@ public final class TrackRepositoryTest {
         assertEquals(List.of(last.id()), ids(board().planned(LocalDate.of(2027, 3, 31))));
     }
 
-    @Test public void weeksAfterDoneCountFromCompletionDate() {
+    @Test public void weeksAfterDoneCountFromCompletionDate() throws Exception {
         var trigger = new Trigger(UUID.randomUUID(), "Неделя после выполнения", Task.ANYWHERE,
                 Trigger.Mode.AFTER_DONE, Trigger.Unit.WEEKS, 1, TODAY, null);
         LocalDate completed = TODAY.plusDays(2);

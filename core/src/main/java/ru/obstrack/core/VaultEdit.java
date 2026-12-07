@@ -4,9 +4,11 @@ import java.io.IOException;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.UUID;
 
 final class VaultEdit {
@@ -14,6 +16,8 @@ final class VaultEdit {
     private final Journal journal;
     private final Map<UUID, Task> changed = new LinkedHashMap<>();
     private final Map<UUID, Trigger> triggers = new LinkedHashMap<>();
+    private final Set<UUID> rebalance = new LinkedHashSet<>();
+    private final Map<UUID, Map<UUID, ClosedIndex.Entry>> archives = new LinkedHashMap<>();
     private final Map<LocalDate, List<UUID>> plans = new LinkedHashMap<>();
     private final java.util.Set<LocalDate> expiredPlans = new java.util.HashSet<>();
     private final Map<LocalDate, List<UUID>> results = new LinkedHashMap<>();
@@ -104,6 +108,9 @@ final class VaultEdit {
             if (!locations.contains(entry.location())) data.loadTask(entry.id());
         for (var entry : data.closedIndex.values())
             if (!locations.contains(entry.location())) data.loadTask(entry.id());
+        for (UUID trigger : data.archiveIds())
+            for (var entry : data.repeatArchive(trigger).values())
+                if (!locations.contains(entry.location())) data.loadTask(entry.id());
         for (Task task : data.tasks.values())
             if (!locations.contains(task.location()))
                 put(task.edit(task.title(), task.details(), task.motivation(), task.due(), task.after(),
@@ -117,7 +124,23 @@ final class VaultEdit {
 
     void trigger(UUID id, Trigger value) { triggers.put(id, value); }
 
+    void compactClosedIndex() {
+        data.recentByTrigger.forEach((trigger, entries) -> {
+            if (entries.size() > ClosedIndex.RECENT_PER_TRIGGER) rebalance.add(trigger);
+        });
+    }
+
+    LocalDate lastCompletion(Trigger trigger) throws IOException {
+        if (trigger.mode() == Trigger.Mode.CALENDAR) return null;
+        return triggerHistory(trigger.id()).values().stream().filter(ClosedIndex.Entry::countsAsCompletion)
+                .map(ClosedIndex.Entry::date).max(LocalDate::compareTo).orElse(null);
+    }
+
     void commit() throws IOException {
+        for (Task task : changed.values())
+            for (var ids : task.links().values())
+                for (UUID id : ids)
+                    if (!changed.containsKey(id)) data.loadUnindexedTask(id);
         for (LocalDate day : plans.keySet())
             if (!expiredPlans.contains(day)) data.readPlan(day);
         for (LocalDate day : results.keySet()) data.readResults(day);
@@ -144,6 +167,7 @@ final class VaultEdit {
             else data.openIndex.put(task.id(), entry);
         }
         if (closedIndex != null) data.setClosedIndex(closedIndex);
+        data.repeatArchives.putAll(archives);
         triggers.forEach((id, value) -> {
             if (value == null) data.triggers.remove(id);
             else data.triggers.put(id, value);
@@ -158,16 +182,42 @@ final class VaultEdit {
         }
     }
 
-    private Map<UUID, ClosedIndex.Entry> updatedClosedIndex() {
+    private Map<UUID, ClosedIndex.Entry> updatedClosedIndex() throws IOException {
         Map<UUID, ClosedIndex.Entry> updated = null;
         for (Task task : changed.values()) {
-            var entry = ClosedIndex.Entry.from(task);
-            if (Objects.equals(entry, data.closedIndex.get(task.id()))) continue;
-            if (updated == null) updated = new LinkedHashMap<>(data.closedIndex);
-            if (entry == null) updated.remove(task.id());
-            else updated.put(task.id(), entry);
+            var before = ClosedIndex.Entry.from(data.tasks.get(task.id()));
+            var after = ClosedIndex.Entry.from(task);
+            if (Objects.equals(before, after)) continue;
+            if (task.trigger() != null) {
+                rebalance.add(task.trigger());
+            } else {
+                if (updated == null) updated = new LinkedHashMap<>(data.closedIndex);
+                if (after == null) updated.remove(task.id());
+                else updated.put(task.id(), after);
+            }
         }
-        return updated;
+        for (UUID trigger : rebalance) {
+            var partition = ClosedIndex.partition(triggerHistory(trigger));
+            var older = partition.older().getOrDefault(trigger, Map.of());
+            if (updated == null) updated = new LinkedHashMap<>(data.closedIndex);
+            data.recentByTrigger.getOrDefault(trigger, Map.of()).keySet().forEach(updated.keySet()::remove);
+            updated.putAll(partition.recent());
+            write(Paths.repeatArchive(trigger), older.isEmpty() ? null : ClosedIndex.write(older));
+            archives.put(trigger, Map.copyOf(older));
+        }
+        return Objects.equals(updated, data.closedIndex) ? null : updated;
+    }
+
+    private Map<UUID, ClosedIndex.Entry> triggerHistory(UUID trigger) throws IOException {
+        var entries = new LinkedHashMap<>(data.repeatArchive(trigger));
+        entries.putAll(data.recentByTrigger.getOrDefault(trigger, Map.of()));
+        for (Task task : changed.values()) {
+            if (!trigger.equals(task.trigger())) continue;
+            var entry = ClosedIndex.Entry.from(task);
+            if (entry == null) entries.remove(task.id());
+            else entries.put(task.id(), entry);
+        }
+        return entries;
     }
 
     private void write(String path, String value) {
@@ -192,8 +242,9 @@ final class VaultEdit {
         return false;
     }
 
-    boolean containsTask(UUID id) {
-        return changed.containsKey(id) || data.openIndex.containsKey(id) || data.closedIndex.containsKey(id);
+    boolean containsTask(UUID id) throws IOException {
+        return changed.containsKey(id) || data.openIndex.containsKey(id) || data.knownClosed(id) != null
+                || data.hasTaskFile(id);
     }
 
     private BacklogIndex.Entry openEntry(UUID id) {
@@ -209,7 +260,7 @@ final class VaultEdit {
 
     private Task.Status closedStatus(UUID id) {
         Task updated = changed.get(id);
-        return updated == null ? data.closedIndex.get(id).status() : updated.status();
+        return updated == null ? data.knownClosed(id).status() : updated.status();
     }
 
     private String title(UUID id) {

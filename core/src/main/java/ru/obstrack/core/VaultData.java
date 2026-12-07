@@ -27,6 +27,8 @@ final class VaultData {
     final Map<String, String> raw = new HashMap<>();
     final Map<LocalDate, LinkedHashSet<UUID>> closedByDay = new HashMap<>();
     Map<UUID, ClosedIndex.Entry> closedIndex;
+    final Map<UUID, Map<UUID, ClosedIndex.Entry>> recentByTrigger = new HashMap<>();
+    final Map<UUID, Map<UUID, ClosedIndex.Entry>> repeatArchives = new HashMap<>();
     final Map<UUID, BacklogIndex.Entry> openIndex = new LinkedHashMap<>();
     List<UUID> backlog;
     List<String> locations;
@@ -47,10 +49,6 @@ final class VaultData {
             if (!data.locations.contains(entry.location()))
                 throw needsSync(Paths.BACKLOG, "неизвестное местоположение: " + entry.location());
         }
-        for (var ids : data.plans.values())
-            for (UUID id : ids)
-                if (!data.openIndex.containsKey(id) && !data.closedIndex.containsKey(id))
-                    throw needsSync(Paths.PLANS, "задача отсутствует в индексах: " + id);
         data.loadTriggers(store);
         return data;
     }
@@ -65,9 +63,59 @@ final class VaultData {
     void setClosedIndex(Map<UUID, ClosedIndex.Entry> entries) {
         closedIndex = Map.copyOf(entries);
         closedByDay.clear();
-        closedIndex.forEach((id, entry) -> closedByDay.computeIfAbsent(entry.date(),
-                day -> new LinkedHashSet<>()).add(id));
+        recentByTrigger.clear();
+        closedIndex.forEach((id, entry) -> {
+            closedByDay.computeIfAbsent(entry.date(), day -> new LinkedHashSet<>()).add(id);
+            if (entry.trigger() != null)
+                recentByTrigger.computeIfAbsent(entry.trigger(), trigger -> new LinkedHashMap<>()).put(id, entry);
+        });
     }
+
+    List<UUID> archiveIds() throws IOException {
+        var ids = new ArrayList<UUID>();
+        for (var child : optionalChildren(store, Paths.REPEAT_ARCHIVE).entrySet())
+            ids.add(noteId(Paths.REPEAT_ARCHIVE + "/" + child.getKey(), child));
+        return ids;
+    }
+
+    Map<UUID, ClosedIndex.Entry> repeatArchive(UUID trigger) throws IOException {
+        var cached = repeatArchives.get(trigger);
+        if (cached != null) return cached;
+        String path = Paths.repeatArchive(trigger);
+        String content = store.read(path);
+        Map<UUID, ClosedIndex.Entry> entries = Map.of();
+        if (content != null) {
+            try {
+                entries = Map.copyOf(ClosedIndex.read(content));
+                for (var entry : entries.values()) {
+                    if (!trigger.equals(entry.trigger()) || closedIndex.containsKey(entry.id())
+                            || openIndex.containsKey(entry.id()))
+                        throw new IllegalArgumentException("Некорректная запись архива: " + entry.id());
+                }
+            } catch (RuntimeException error) {
+                throw needsSync(path, error.getMessage());
+            }
+            raw.put(path, content);
+        }
+        repeatArchives.put(trigger, entries);
+        return entries;
+    }
+
+    ClosedIndex.Entry knownClosed(UUID id) {
+        var entry = closedIndex.get(id);
+        if (entry != null) return entry;
+        for (var archive : repeatArchives.values()) {
+            entry = archive.get(id);
+            if (entry != null) return entry;
+        }
+        return null;
+    }
+
+    void loadUnindexedTask(UUID id) throws IOException {
+        if (!tasks.containsKey(id) && !openIndex.containsKey(id) && knownClosed(id) == null) loadTask(id);
+    }
+
+    boolean hasTaskFile(UUID id) throws IOException { return store.read(Paths.task(id)) != null; }
 
     Task loadTask(UUID id) throws IOException {
         var task = tasks.get(id);
@@ -79,10 +127,12 @@ final class VaultData {
                 if (!openIndex.get(id).equals(BacklogIndex.Entry.from(task)))
                     throw invalid(path, "задача отличается от записи в Бэклог.md");
             } else if (closedIndex.containsKey(id)) {
-                if (!closedIndex.get(id).equals(ClosedIndex.Entry.from(task)))
+                if (!closedIndex.get(id).matches(task))
                     throw invalid(path, "задача отличается от записи в Завершенные.md");
             } else {
-                throw invalid(path, "задача отсутствует в индексах");
+                var entry = task.trigger() == null ? null : repeatArchive(task.trigger()).get(id);
+                if (entry == null || !entry.matches(task))
+                    throw invalid(path, "задача отсутствует в индексах или отличается от архива повторов");
             }
             if (!locations.contains(task.location())) throw invalid(path, "неизвестное местоположение");
         } catch (IOException error) {
@@ -97,7 +147,7 @@ final class VaultData {
         if (task != null) return task.title();
         var open = openIndex.get(id);
         if (open != null) return open.title();
-        var entry = closedIndex.get(id);
+        var entry = knownClosed(id);
         if (entry == null) throw new IllegalArgumentException("Задача отсутствует в индексах: " + id);
         return entry.title();
     }
@@ -107,6 +157,7 @@ final class VaultData {
         List<UUID> ids = readDayFile(path, text -> Markdown.index(text, PLAN_HEADING));
         if (!ids.equals(plans.getOrDefault(day, List.of())))
             throw needsSync(path, "план отличается от записи в Планы.md");
+        for (UUID id : ids) loadUnindexedTask(id);
     }
 
     void readResults(LocalDate day) throws IOException {
@@ -114,8 +165,13 @@ final class VaultData {
         String path = Paths.results(day);
         List<UUID> ids = readDayFile(path, text -> List.copyOf(ResultsIndex.read(text).keySet()));
         var expected = closedByDay.get(day);
-        if (!new LinkedHashSet<>(ids).equals(expected == null ? java.util.Set.of() : expected))
-            throw needsSync(path, "состав итогов отличается от Завершенные.md");
+        if (expected != null && !new LinkedHashSet<>(ids).containsAll(expected))
+            throw needsSync(path, "отсутствуют задачи из Завершенные.md");
+        for (UUID id : ids) {
+            var entry = knownClosed(id);
+            LocalDate closedOn = entry == null ? loadTask(id).closedOn() : entry.date();
+            if (!day.equals(closedOn)) throw needsSync(path, "задача закрыта в другой день: " + id);
+        }
         results.put(day, ids);
     }
 
@@ -162,7 +218,7 @@ final class VaultData {
         var data = new VaultData(store);
         var root = children(store, Paths.ROOT);
         var known = java.util.Set.of("Задачи", "Триггеры", "Хроника", "Формат.md", "Местоположения.md",
-                "Бэклог.md", "Завершенные.md", "Планы.md");
+                "Бэклог.md", "Завершенные.md", "Планы.md", "Архив повторов");
         for (String child : root.keySet())
             if (!known.contains(child)) throw invalid(Paths.ROOT + "/" + child, "неизвестный файл или папка");
         data.loadSettings();
@@ -193,7 +249,15 @@ final class VaultData {
         String oldBacklog = store.read(Paths.BACKLOG);
         repair(changes, Paths.BACKLOG, oldBacklog, BacklogIndex.write(
                 preserveOrder(tryIndex(oldBacklog, BacklogIndex::link), open.keySet()), open::get));
-        repair(changes, Paths.CLOSED, store.read(Paths.CLOSED), ClosedIndex.write(closed));
+        var partition = ClosedIndex.partition(closed);
+        repair(changes, Paths.CLOSED, store.read(Paths.CLOSED), ClosedIndex.write(partition.recent()));
+        var archivedTriggers = new LinkedHashSet<>(archiveIds());
+        archivedTriggers.addAll(partition.older().keySet());
+        for (UUID trigger : archivedTriggers) {
+            String path = Paths.repeatArchive(trigger);
+            var older = partition.older().get(trigger);
+            repair(changes, path, store.read(path), older == null ? null : ClosedIndex.write(older));
+        }
 
         var allResultDays = new LinkedHashSet<>(results.keySet());
         allResultDays.addAll(closedByDay.keySet());
