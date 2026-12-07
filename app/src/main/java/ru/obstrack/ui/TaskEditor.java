@@ -16,6 +16,7 @@ import java.util.EnumMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.function.Consumer;
 
 import ru.obstrack.R;
 import ru.obstrack.core.Board;
@@ -25,8 +26,9 @@ public final class TaskEditor {
     public interface Save { void save(Task original, Task updated, LocalDate previousPlan, LocalDate planned); }
 
     private final Context context;
-    private final Board board;
+    private Board board;
     private final Task original;
+    private final Consumer<UUID> openLinked;
     private final UUID id;
     private final LocalDate previousPlan;
     private final Form form;
@@ -47,10 +49,11 @@ public final class TaskEditor {
     private LocalDate planned;
 
     public TaskEditor(Context context, Board board, Task task, LocalDate initialPlan,
-                      CalendarDialog.MonthLoader calendar, Runnable back, Save save) {
+                      CalendarDialog.MonthLoader calendar, Runnable back, Consumer<UUID> openLinked, Save save) {
         this.context = context;
         this.board = board;
         original = task;
+        this.openLinked = openLinked;
         planned = initialPlan;
         previousPlan = task == null ? null : initialPlan;
         id = task == null ? UUID.randomUUID() : task.id();
@@ -138,6 +141,11 @@ public final class TaskEditor {
 
     public View view() { return form.root; }
 
+    public void updateBoard(Board value) {
+        board = value;
+        renderLinks();
+    }
+
     private void updateClosed() {
         closedButton.setVisibility(status == Task.Status.OPEN ? View.GONE : View.VISIBLE);
         closedButton.setText(context.getString(R.string.closed_date, closedOn));
@@ -174,7 +182,11 @@ public final class TaskEditor {
             for (UUID other : ids) {
                 var row = Ui.row(context);
                 Board.Card task = board.card(other);
-                Ui.add(row, Ui.label(context, task == null ? other.toString() : task.title(), 15), 0, Ui.WRAP, 1);
+                var link = Ui.action(context, task == null ? other.toString() : task.title(), () -> {
+                    Dialogs.dismissKeyboard(title.input());
+                    openLinked.accept(other);
+                });
+                Ui.add(row, link, 0, Ui.WRAP, 1);
                 Ui.icon(row, Ui.icon(context, R.drawable.ic_clear, "Убрать связь", () -> {
                     ids.remove(other);
                     renderLinks();

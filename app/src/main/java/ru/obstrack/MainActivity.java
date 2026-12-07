@@ -18,6 +18,7 @@ import androidx.core.view.WindowInsetsCompat;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.time.YearMonth;
+import java.util.ArrayDeque;
 import java.util.UUID;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -43,6 +44,7 @@ public final class MainActivity extends AppCompatActivity implements BoardScreen
     private static final ExecutorService IO = Executors.newSingleThreadExecutor();
     private final ExecutorService calendar = Executors.newSingleThreadExecutor();
     private final ExecutorService search = Executors.newSingleThreadExecutor();
+    private final ArrayDeque<TaskEditor> editors = new ArrayDeque<>();
     private FrameLayout shell;
     private View loading;
     private BoardScreen screen;
@@ -82,7 +84,7 @@ public final class MainActivity extends AppCompatActivity implements BoardScreen
             @Override public void handleOnBackPressed() {
                 if (busy) return;
                 switch (page) {
-                    case TASK -> showBoard();
+                    case TASK -> closeEditor();
                     case TRIGGER -> settings();
                     case SETTINGS -> { if (board != null) showBoard(); else finish(); }
                     case BOARD -> finish();
@@ -209,8 +211,12 @@ public final class MainActivity extends AppCompatActivity implements BoardScreen
         if (card == null) {
             openEditor(null, openedDay);
         } else {
-            mutate(repo -> repo.taskForEditor(card.id()), () -> openEditor(board.task(card.id()), openedDay));
+            openTask(card.id(), openedDay);
         }
+    }
+
+    private void openTask(UUID id, LocalDate openedDay) {
+        mutate(repo -> repo.taskForEditor(id), () -> openEditor(board.task(id), openedDay));
     }
 
     @Override public void loadDetails(Card card, Runnable ready) {
@@ -225,10 +231,23 @@ public final class MainActivity extends AppCompatActivity implements BoardScreen
         } else if (task.status() == Task.Status.OPEN) {
             planned = board.preferredPlan(task.id(), openedDay, today);
         }
-        var editor = new TaskEditor(this, board, task, planned, this, this::showBoard,
-                (original, updated, oldDate, newDate) -> mutate(
-                        repo -> repo.save(original, updated, oldDate, newDate, OffsetDateTime.now()), this::showBoard));
+        var editor = new TaskEditor(this, board, task, planned, this, this::closeEditor,
+                id -> openTask(id, openedDay), (original, updated, oldDate, newDate) -> mutate(
+                        repo -> repo.save(original, updated, oldDate, newDate, OffsetDateTime.now()), this::closeEditor));
+        editors.addLast(editor);
         show(Page.TASK, editor.view());
+    }
+
+    private void closeEditor() {
+        if (busy) return;
+        editors.removeLast();
+        var previous = editors.peekLast();
+        if (previous == null) {
+            showBoard();
+        } else {
+            previous.updateBoard(board);
+            show(Page.TASK, previous.view());
+        }
     }
 
     private void editTrigger(Trigger trigger) {

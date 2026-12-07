@@ -113,7 +113,8 @@ public final class CalendarDialog {
             var row = gridRow();
             for (int weekday = 0; weekday < MonthGrid.COLUMNS; weekday++) {
                 var cell = Ui.label(context, "", 17);
-                cell.setGravity(Gravity.CENTER);
+                cell.setGravity(loader == null ? Gravity.CENTER : Gravity.TOP | Gravity.CENTER_HORIZONTAL);
+                if (loader != null) cell.setPadding(0, Ui.dp(context, 6), 0, 0);
                 cell.setTypeface(null, Typeface.BOLD);
                 cell.setOnClickListener(view -> select((LocalDate) view.getTag()));
                 cells[week * MonthGrid.COLUMNS + weekday] = cell;
@@ -139,7 +140,7 @@ public final class CalendarDialog {
         oldResultsNotice.setTextColor(Ui.SECONDARY);
         oldResultsNotice.setGravity(Gravity.CENTER);
         Ui.pad(oldResultsNotice, 0, 4);
-        oldResultsNotice.setVisibility(View.GONE);
+        oldResultsNotice.setVisibility(View.INVISIBLE);
         if (loader != null) content.addView(oldResultsNotice);
 
         var builder = dialogBuilder(content).setNegativeButton("Закрыть", null);
@@ -160,7 +161,7 @@ public final class CalendarDialog {
         if (!MonthGrid.supportsYear(value.getYear())) return;
         cancelMonth.run();
         int request = ++monthRequest;
-        oldResultsNotice.setVisibility(View.GONE);
+        oldResultsNotice.setVisibility(View.INVISIBLE);
         month = value;
         String caption = capitalize(value.format(MONTH));
         title.setText(caption);
