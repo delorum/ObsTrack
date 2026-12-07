@@ -16,6 +16,7 @@ import static org.junit.Assert.*;
 public final class TrackRepositoryTest {
     private static final OffsetDateTime NOW = OffsetDateTime.parse("2026-12-04T10:00+03:00");
     private static final LocalDate TODAY = NOW.toLocalDate();
+    private static final String LEGACY_ARCHIVE = Paths.ROOT + "/Архив повторов";
     private MemoryVault vault;
     private TrackRepository repo;
 
@@ -269,9 +270,8 @@ public final class TrackRepositoryTest {
             history.put(Paths.results(date), vault.files.get(Paths.results(date)));
         }
         var primary = ClosedIndex.read(vault.read(Paths.CLOSED));
-        var overflow = ClosedIndex.read(vault.read(Paths.repeatArchive(trigger.id())));
+        assertFalse(vault.entries.containsKey(LEGACY_ARCHIVE));
         var secondId = trigger.occurrence(TODAY.plusDays(1));
-        assertEquals(Set.of(firstId, secondId), overflow.keySet());
         assertEquals(7, primary.size());
         assertTrue(primary.keySet().containsAll(Set.of(oneOff.id(), firstOfOther)));
         assertFalse(primary.containsKey(firstId));
@@ -284,8 +284,8 @@ public final class TrackRepositoryTest {
         reopen();
         assertEquals(List.of(Paths.ROOT, Paths.TRIGGERS), vault.listedDirectories);
         repo.refresh(later);
-        assertFalse(vault.listedDirectories.contains(Paths.REPEAT_ARCHIVE));
-        assertTrue(vault.readFiles.stream().noneMatch(path -> path.startsWith(Paths.REPEAT_ARCHIVE + "/")
+        assertFalse(vault.listedDirectories.contains(LEGACY_ARCHIVE));
+        assertTrue(vault.readFiles.stream().noneMatch(path -> path.startsWith(LEGACY_ARCHIVE + "/")
                 || path.startsWith(Paths.TASKS + "/") || path.endsWith("/Итоги.md")));
         assertEquals(new CalendarCounts.DayCounts(0, 3, 0), calendarCounts(TODAY, later.toLocalDate()));
         repo.taskForEditor(source.id());
@@ -300,32 +300,54 @@ public final class TrackRepositoryTest {
 
         repo.synchronize(later.toLocalDate());
         assertEquals(primary, ClosedIndex.read(vault.read(Paths.CLOSED)));
-        assertEquals(overflow, ClosedIndex.read(vault.read(Paths.repeatArchive(trigger.id()))));
         history.forEach((path, content) -> assertEquals(path, content, vault.files.get(path)));
 
-        // A date correction sends a recent repeat to the archive and promotes the next most recent one.
         var corrected = trigger.occurrence(TODAY.plusDays(6));
         repo.status(corrected, Task.Status.DONE, TODAY.minusDays(1), later);
         var updated = ClosedIndex.read(vault.read(Paths.CLOSED));
-        assertFalse(updated.containsKey(corrected));
-        assertTrue(updated.containsKey(secondId));
+        assertEquals(primary.keySet(), updated.keySet());
+        assertEquals(TODAY.minusDays(1), updated.get(corrected).date());
         assertEquals(List.of(corrected), ids(closed(TODAY.minusDays(1))));
+        repo.status(firstId, Task.Status.DONE, TODAY.plusDays(5), later);
+        assertEquals(updated, ClosedIndex.read(vault.read(Paths.CLOSED)));
+
+        repo.synchronize(later.toLocalDate());
+        assertEquals(updated, ClosedIndex.read(vault.read(Paths.CLOSED)));
+
+        var added = trigger.occurrence(later.toLocalDate());
+        repo.status(added, Task.Status.DONE, TODAY.minusDays(2), later);
+        var afterAddition = ClosedIndex.read(vault.read(Paths.CLOSED));
+        assertEquals(updated.size(), afterAddition.size());
+        assertFalse(afterAddition.containsKey(corrected));
+        assertEquals(TODAY.minusDays(2), afterAddition.get(added).date());
+        assertEquals(List.of(corrected), ids(closed(TODAY.minusDays(1))));
+        assertFalse(vault.entries.containsKey(LEGACY_ARCHIVE));
+
+        var external = byTrigger(trigger.id()).get(0);
+        var externallyClosed = external.changeStatus(Task.Status.DONE, TODAY.minusDays(3), later.plusMinutes(1));
+        vault.write(Paths.task(external), Markdown.task(externallyClosed, UUID::toString));
+        repo.synchronize(later.toLocalDate());
+        var repaired = ClosedIndex.read(vault.read(Paths.CLOSED));
+        assertEquals(afterAddition.size(), repaired.size());
+        assertFalse(repaired.containsKey(added));
+        assertTrue(repaired.containsKey(external.id()));
+        assertEquals(List.of(external.id()), ids(closed(TODAY.minusDays(3))));
     }
 
     @Test public void openingAnOldIndexCompactsRepeatsWithoutReadingTaskOrDayFiles() throws Exception {
         var trigger = UUID.randomUUID();
+        var oldIndex = new java.util.LinkedHashMap<UUID, ClosedIndex.Entry>();
         for (int day = 0; day < 7; day++) {
             var time = NOW.plusDays(day);
             var task = Task.create(UUID.randomUUID(), "Старый повтор", Task.ANYWHERE, time, null, trigger);
             repo.save(null, task, null, time);
             repo.status(task.id(), Task.Status.DONE, time.toLocalDate(), time);
+            oldIndex.put(task.id(), ClosedIndex.Entry.from(repo.task(task.id())));
         }
-        var archivePath = Paths.repeatArchive(trigger);
-        var oldIndex = ClosedIndex.read(vault.read(Paths.CLOSED));
-        oldIndex.putAll(ClosedIndex.read(vault.read(archivePath)));
         var legacy = ClosedIndex.write(oldIndex).replaceAll(",\"status_changed\":\"[^\"]+\"", "");
         vault.write(Paths.CLOSED, legacy);
-        vault.delete(archivePath);
+        String oldArchivePath = LEGACY_ARCHIVE + "/" + trigger + ".md";
+        vault.write(oldArchivePath, "Прежний служебный индекс");
         vault.readFiles.clear();
         vault.listedDirectories.clear();
 
@@ -335,9 +357,11 @@ public final class TrackRepositoryTest {
         assertTrue(vault.readFiles.stream()
                 .noneMatch(path -> path.startsWith(Paths.TASKS + "/") || path.startsWith(Paths.DAYS + "/")));
         assertEquals(5, ClosedIndex.read(vault.read(Paths.CLOSED)).size());
-        assertEquals(2, ClosedIndex.read(vault.read(archivePath)).size());
         repo.openDay(TODAY, TODAY.plusDays(7));
         assertEquals("Старый повтор", board().closed(TODAY).get(0).title());
+        repo.synchronize(TODAY.plusDays(7));
+        assertFalse(vault.listedDirectories.contains(LEGACY_ARCHIVE));
+        assertFalse(vault.readFiles.contains(oldArchivePath));
     }
 
     @Test public void expiredRepeatUsesCancellationDateForTheNextPlan() throws Exception {
@@ -352,7 +376,7 @@ public final class TrackRepositoryTest {
         assertEquals(List.of(next.id()), ids(board().planned(TODAY.plusDays(9))));
     }
 
-    @Test public void completionOlderThanFiveDuplicatesRemainsUsable() throws Exception {
+    @Test public void repeatFallsBackToStartWhenTheIndexContainsOnlyDuplicates() throws Exception {
         var trigger = new Trigger(UUID.randomUUID(), "Старое закрытие", Task.ANYWHERE, Trigger.Mode.AFTER_DONE,
                 Trigger.Unit.DAYS, 20, TODAY, null);
         for (int day = 0; day < 6; day++) {
@@ -361,7 +385,7 @@ public final class TrackRepositoryTest {
                     time, null, trigger.id());
             repo.save(null, task, null, time);
             repo.status(task.id(), day == 0 ? Task.Status.CANCELLED : Task.Status.DUPLICATE,
-                    time.toLocalDate(), time);
+                    day == 0 ? TODAY.minusDays(1) : time.toLocalDate(), time);
         }
         reopen();
         repo.saveTrigger(trigger, NOW.plusDays(6));
@@ -370,8 +394,8 @@ public final class TrackRepositoryTest {
         assertEquals(List.of(next.id()), ids(board().planned(TODAY.plusDays(20))));
     }
 
-    @Test public void calendarRepeatSkipsAnArchivedOccurrenceAndArchiveWritesRecover() throws Exception {
-        var trigger = new Trigger(UUID.randomUUID(), "Проверка архива", Task.ANYWHERE, Trigger.Mode.CALENDAR,
+    @Test public void calendarRepeatSkipsAnUnindexedOccurrenceAndIndexWritesRecover() throws Exception {
+        var trigger = new Trigger(UUID.randomUUID(), "Проверка индекса", Task.ANYWHERE, Trigger.Mode.CALENDAR,
                 Trigger.Unit.DAYS, 1, TODAY, null);
         var firstId = trigger.occurrence(TODAY);
         for (int day = 0; day < 6; day++) {
@@ -380,7 +404,7 @@ public final class TrackRepositoryTest {
             var id = trigger.occurrence(TODAY.plusDays(day));
             var task = Task.create(id, trigger.title(), Task.ANYWHERE, time, null, trigger.id());
             repo.save(null, task, null, time);
-            if (day == 5) vault.failing = Paths.repeatArchive(trigger.id());
+            if (day == 5) vault.failing = Paths.CLOSED;
             if (day < 5) repo.status(id, Task.Status.DONE, TODAY, time);
             else assertThrows(IOException.class, () -> repo.status(id, Task.Status.DONE, TODAY, time));
         }
@@ -389,12 +413,34 @@ public final class TrackRepositoryTest {
         vault.failing = null;
         reopen();
         assertNull(vault.payload);
-        assertEquals(Set.of(firstId), ClosedIndex.read(vault.read(Paths.repeatArchive(trigger.id()))).keySet());
+        var indexed = ClosedIndex.read(vault.read(Paths.CLOSED));
+        assertEquals(5, indexed.size());
+        assertFalse(indexed.containsKey(firstId));
         assertEquals(6, ResultsIndex.read(vault.read(Paths.results(TODAY))).size());
         repo.saveTrigger(trigger, NOW.plusMinutes(6));
         var nextId = trigger.occurrence(TODAY.plusDays(6));
         assertEquals(nextId, byTrigger(trigger.id()).get(0).id());
         assertEquals(Task.Status.DONE, repo.task(firstId).status());
+    }
+
+    @Test public void removedLocationFallsBackForRepeatsOutsideTheIndex() throws Exception {
+        var trigger = UUID.randomUUID();
+        UUID firstId = null;
+        for (int day = 0; day < 6; day++) {
+            var time = NOW.plusDays(day);
+            var task = Task.create(UUID.randomUUID(), "Повтор на даче", "Дача", time, null, trigger);
+            repo.save(null, task, null, time);
+            repo.status(task.id(), Task.Status.DONE, time.toLocalDate(), time);
+            if (day == 0) firstId = task.id();
+        }
+        assertFalse(ClosedIndex.read(vault.read(Paths.CLOSED)).containsKey(firstId));
+        reopen();
+        repo.locations(List.of(Task.ANYWHERE));
+        assertEquals(Task.ANYWHERE, repo.task(firstId).location());
+        repo.synchronize(TODAY.plusDays(6));
+        var id = firstId;
+        assertEquals(Task.ANYWHERE, Markdown.task(id, vault.read(Paths.task(id))).location());
+        assertFalse(ClosedIndex.read(vault.read(Paths.CLOSED)).containsKey(id));
     }
 
     @Test public void refreshCreatesMissingLegacyTriggerWithTodayAsTheEarliestPlan() throws Exception {

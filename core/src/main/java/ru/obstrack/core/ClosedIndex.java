@@ -7,6 +7,7 @@ import com.google.gson.JsonParser;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
@@ -19,6 +20,9 @@ final class ClosedIndex {
     private static final String METADATA = " <!-- obstrack: ";
     static final int RECENT_PER_TRIGGER = 5;
     private static final Gson JSON = new Gson();
+    private static final Comparator<Entry> NEWEST_FIRST = Comparator.comparing(Entry::date).reversed()
+            .thenComparing(Entry::changed, Comparator.nullsLast(OffsetDateTime.timeLineOrder().reversed()))
+            .thenComparing(Entry::id);
 
     record Entry(UUID id, String title, Task.Status status, LocalDate date, UUID trigger, LocalDate due,
                  String location, OffsetDateTime changed) {
@@ -38,35 +42,36 @@ final class ClosedIndex {
         boolean countsAsCompletion() { return status == Task.Status.DONE || status == Task.Status.CANCELLED; }
     }
 
-    record Partition(Map<UUID, Entry> recent, Map<UUID, Map<UUID, Entry>> older) {}
-
     private ClosedIndex() {}
 
-    private static List<Entry> ordered(Map<UUID, Entry> entries) {
-        var ordered = new ArrayList<>(entries.values());
-        ordered.sort(Comparator.comparing(Entry::date).reversed()
-                .thenComparing(Entry::changed, Comparator.nullsLast(OffsetDateTime.timeLineOrder().reversed()))
-                .thenComparing(Entry::id));
+    private static List<Entry> ordered(Collection<Entry> entries) {
+        var ordered = new ArrayList<>(entries);
+        ordered.sort(NEWEST_FIRST);
         return ordered;
     }
 
-    static Partition partition(Map<UUID, Entry> entries) {
+    static Map<UUID, Entry> keepRecent(Collection<Entry> entries) {
         var recent = new LinkedHashMap<UUID, Entry>();
-        var older = new LinkedHashMap<UUID, Map<UUID, Entry>>();
         var counts = new HashMap<UUID, Integer>();
-        for (Entry entry : ordered(entries)) {
-            if (entry.trigger == null || counts.merge(entry.trigger, 1, Integer::sum) <= RECENT_PER_TRIGGER) {
-                recent.put(entry.id, entry);
-            } else {
-                older.computeIfAbsent(entry.trigger, id -> new LinkedHashMap<>()).put(entry.id, entry);
-            }
+        for (Entry entry : ordered(entries))
+            if (entry.trigger() == null || counts.merge(entry.trigger(), 1, Integer::sum) <= RECENT_PER_TRIGGER)
+                recent.put(entry.id(), entry);
+        return recent;
+    }
+
+    static Entry addRepeat(Map<UUID, Entry> repeats, Entry added) {
+        Entry oldest = null;
+        if (repeats.size() >= RECENT_PER_TRIGGER) {
+            oldest = repeats.values().stream().max(NEWEST_FIRST).orElseThrow();
+            repeats.remove(oldest.id());
         }
-        return new Partition(recent, older);
+        repeats.put(added.id(), added);
+        return oldest;
     }
 
     static String write(Map<UUID, Entry> entries) {
         var out = new StringBuilder("# ").append(HEADING).append("\n\n");
-        for (Entry entry : ordered(entries)) {
+        for (Entry entry : ordered(entries.values())) {
             var metadata = new JsonObject();
             metadata.addProperty("title", entry.title());
             metadata.addProperty("status", entry.status().name());

@@ -29,9 +29,7 @@ public final class TrackRepository {
         var children = VaultData.trackedChildren(storage, Paths.ROOT);
         if (children == null || children.isEmpty()) initialize();
         data = VaultData.loadIndexed(storage);
-        var edit = new VaultEdit(data, journal);
-        edit.compactClosedIndex();
-        edit.commit();
+        data.compactClosedIndex(journal);
     }
 
     public void synchronize(LocalDate today) throws IOException {

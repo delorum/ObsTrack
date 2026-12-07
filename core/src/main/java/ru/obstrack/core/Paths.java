@@ -9,7 +9,6 @@ final class Paths {
     static final String ROOT = "Tracker";
     static final String TASKS = ROOT + "/Задачи";
     static final String TRIGGERS = ROOT + "/Триггеры";
-    static final String REPEAT_ARCHIVE = ROOT + "/Архив повторов";
     static final String DAYS = ROOT + "/Хроника";
     static final String BACKLOG = ROOT + "/Бэклог.md";
     static final String PLANS = ROOT + "/Планы.md";
@@ -30,7 +29,6 @@ final class Paths {
     }
 
     static String trigger(UUID id) { return TRIGGERS + "/" + id + ".md"; }
-    static String repeatArchive(UUID id) { return REPEAT_ARCHIVE + "/" + id + ".md"; }
     static String plan(LocalDate date) { return day(date) + "/План.md"; }
     static String results(LocalDate date) { return day(date) + "/Итоги.md"; }
 
