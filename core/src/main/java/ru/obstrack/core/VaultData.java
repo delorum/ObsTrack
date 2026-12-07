@@ -31,6 +31,7 @@ final class VaultData {
     final Map<UUID, BacklogIndex.Entry> openIndex = new LinkedHashMap<>();
     List<UUID> backlog;
     List<String> locations;
+    private Map<UUID, CompletionDates.Entry> completionDates;
     private final Storage store;
 
     private VaultData(Storage store) { this.store = store; }
@@ -76,6 +77,27 @@ final class VaultData {
         journal.commit(List.of(new Journal.Change(Paths.CLOSED, raw.get(Paths.CLOSED), content)));
         raw.put(Paths.CLOSED, content);
         setClosedIndex(recent);
+    }
+
+    Map<UUID, CompletionDates.Entry> completionDates() throws IOException {
+        if (completionDates == null) {
+            String markdown = store.read(Paths.COMPLETION_DATES);
+            if (markdown == null) {
+                completionDates = Map.of();
+            } else {
+                try {
+                    setCompletionDates(CompletionDates.read(markdown));
+                } catch (RuntimeException error) {
+                    throw needsSync(Paths.COMPLETION_DATES, error.getMessage());
+                }
+                raw.put(Paths.COMPLETION_DATES, markdown);
+            }
+        }
+        return completionDates;
+    }
+
+    void setCompletionDates(Map<UUID, CompletionDates.Entry> dates) {
+        completionDates = Map.copyOf(dates);
     }
 
     void loadUnindexedTask(UUID id) throws IOException {
@@ -207,7 +229,7 @@ final class VaultData {
         var data = new VaultData(store);
         var root = children(store, Paths.ROOT);
         var known = java.util.Set.of("Задачи", "Триггеры", "Хроника", "Формат.md", "Местоположения.md",
-                "Бэклог.md", "Завершенные.md", "Планы.md", "Архив повторов");
+                "Бэклог.md", "Завершенные.md", "Планы.md", "Состояние триггеров.md", "Архив повторов");
         for (String child : root.keySet())
             if (!known.contains(child)) throw invalid(Paths.ROOT + "/" + child, "неизвестный файл или папка");
         data.loadSettings();
@@ -225,6 +247,7 @@ final class VaultData {
         var open = new LinkedHashMap<UUID, BacklogIndex.Entry>();
         var closed = new LinkedHashMap<UUID, ClosedIndex.Entry>();
         var closedByDay = new TreeMap<LocalDate, LinkedHashSet<UUID>>();
+        var dates = new HashMap<UUID, CompletionDates.Entry>();
         for (Task task : tasks.values()) {
             var entry = ClosedIndex.Entry.from(task);
             if (entry == null) {
@@ -232,6 +255,9 @@ final class VaultData {
             } else {
                 closed.put(task.id(), entry);
                 closedByDay.computeIfAbsent(task.closedOn(), day -> new LinkedHashSet<>()).add(task.id());
+                var completion = CompletionDates.Entry.from(task);
+                if (completion != null && triggers.containsKey(task.trigger()))
+                    dates.merge(task.trigger(), completion, CompletionDates.Entry::latest);
             }
             for (var relation : task.links().entrySet()) {
                 for (UUID id : relation.getValue()) {
@@ -246,6 +272,9 @@ final class VaultData {
                 preserveOrder(tryIndex(oldBacklog, BacklogIndex::link), open.keySet()), open::get));
         String oldClosed = store.read(Paths.CLOSED);
         repair(changes, Paths.CLOSED, oldClosed, ClosedIndex.write(repairedClosedIndex(closed, oldClosed, resultOrder)));
+        String oldDates = store.read(Paths.COMPLETION_DATES);
+        if (oldDates != null || !dates.isEmpty())
+            repair(changes, Paths.COMPLETION_DATES, oldDates, CompletionDates.write(dates));
         for (Task task : relocated) {
             String path = Paths.task(task);
             repair(changes, path, raw.get(path), Markdown.task(task, this::title));

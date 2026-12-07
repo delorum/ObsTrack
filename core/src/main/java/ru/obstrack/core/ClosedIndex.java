@@ -38,8 +38,6 @@ final class ClosedIndex {
             return equals(new Entry(current.id, current.title, current.status, current.date, current.trigger,
                     current.due, current.location, null));
         }
-
-        boolean countsAsCompletion() { return status == Task.Status.DONE || status == Task.Status.CANCELLED; }
     }
 
     private ClosedIndex() {}

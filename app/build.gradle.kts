@@ -6,8 +6,8 @@ android {
         applicationId = "ru.obstrack"
         minSdk = 33
         targetSdk = 36
-        versionCode = 41
-        versionName = "0.8.0"
+        versionCode = 42
+        versionName = "0.9.0"
     }
     buildFeatures { buildConfig = true }
     compileOptions {
