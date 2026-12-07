@@ -17,12 +17,15 @@ import androidx.core.view.WindowInsetsCompat;
 
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
+import java.time.YearMonth;
 import java.util.UUID;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.function.BiConsumer;
 
 import ru.obstrack.core.Board;
 import ru.obstrack.core.Board.Card;
+import ru.obstrack.core.CalendarCounts;
 import ru.obstrack.core.Task;
 import ru.obstrack.core.TrackRepository;
 import ru.obstrack.core.Trigger;
@@ -38,6 +41,7 @@ public final class MainActivity extends AppCompatActivity implements BoardScreen
     private static final String VAULT = "vault_tree";
     private enum Page { BOARD, SETTINGS, TASK, TRIGGER }
     private static final ExecutorService IO = Executors.newSingleThreadExecutor();
+    private final ExecutorService calendar = Executors.newSingleThreadExecutor();
     private final ExecutorService search = Executors.newSingleThreadExecutor();
     private FrameLayout shell;
     private View loading;
@@ -98,6 +102,7 @@ public final class MainActivity extends AppCompatActivity implements BoardScreen
     @Override protected void onDestroy() {
         screen.dispose();
         search.shutdownNow();
+        calendar.shutdownNow();
         super.onDestroy();
     }
 
@@ -220,7 +225,7 @@ public final class MainActivity extends AppCompatActivity implements BoardScreen
         } else if (task.status() == Task.Status.OPEN) {
             planned = board.preferredPlan(task.id(), openedDay, today);
         }
-        var editor = new TaskEditor(this, board, task, planned, this::showBoard,
+        var editor = new TaskEditor(this, board, task, planned, this, this::showBoard,
                 (original, updated, oldDate, newDate) -> mutate(
                         repo -> repo.save(original, updated, oldDate, newDate, OffsetDateTime.now()), this::showBoard));
         show(Page.TASK, editor.view());
@@ -247,6 +252,30 @@ public final class MainActivity extends AppCompatActivity implements BoardScreen
     @Override public void reschedule(Card task, LocalDate from, LocalDate to) {
         mutate(repo -> repo.reschedule(task.id(), from, to, OffsetDateTime.now()), () ->
                 Toast.makeText(this, "В плане на " + to, Toast.LENGTH_SHORT).show());
+    }
+
+    @Override public Runnable loadMonth(YearMonth month, LocalDate today,
+                                        BiConsumer<LocalDate, CalendarCounts.DayCounts> receive) {
+        Uri selected = vault;
+        if (selected == null) return () -> {};
+        var job = calendar.submit(() -> {
+            var reader = new CalendarCounts(new SafStorage(getContentResolver(), selected));
+            for (int day = 1; day <= month.lengthOfMonth(); day++) {
+                if (Thread.currentThread().isInterrupted()) return;
+                LocalDate date = month.atDay(day);
+                try {
+                    var counts = reader.read(date, today);
+                    if (Thread.currentThread().isInterrupted()) return;
+                    runOnUiThread(() -> {
+                        if (!isDestroyed() && selected.equals(vault)) receive.accept(date, counts);
+                    });
+                } catch (Exception error) {
+                    if (Thread.currentThread().isInterrupted()) return;
+                    android.util.Log.w("ObsTrack", "Не удалось прочитать счётчики за " + date, error);
+                }
+            }
+        });
+        return () -> job.cancel(true);
     }
 
     @Override public void openDay(LocalDate date) {

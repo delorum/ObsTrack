@@ -53,6 +53,8 @@ final class VaultEdit {
         if (!Objects.equals(oldDate, newDate)) {
             if (oldDate != null) list(results, data.results, oldDate).remove(updated.id());
             if (newDate != null) list(results, data.results, newDate).add(0, updated.id());
+        } else if (newDate != null && old.status() != updated.status()) {
+            list(results, data.results, newDate);
         }
         if (isOpen && !Objects.equals(BacklogIndex.Entry.from(updated), data.openIndex.get(updated.id()))) backlog();
     }
@@ -77,15 +79,14 @@ final class VaultEdit {
     void refreshDayAliases(LocalDate date, LocalDate today) throws IOException {
         if (!date.isBefore(today)) {
             data.readPlan(date);
-            refreshAliases(Paths.plan(date));
+            String path = Paths.plan(date);
+            String content = data.raw.get(path);
+            if (content != null) write(path, Markdown.refreshIndexAliases(content, this::title));
         }
         data.readResults(date);
-        refreshAliases(Paths.results(date));
-    }
-
-    private void refreshAliases(String path) {
+        String path = Paths.results(date);
         String content = data.raw.get(path);
-        if (content != null) write(path, Markdown.refreshIndexAliases(content, this::title));
+        if (content != null) write(path, ResultsIndex.refreshAliases(content, this::title));
     }
 
     void move(UUID id, UUID target, LocalDate date) {
@@ -134,7 +135,7 @@ final class VaultEdit {
         plans.forEach((date, ids) -> write(Paths.plan(date), ids.isEmpty() ? null
                 : Markdown.index(VaultData.PLAN_HEADING, ids, this::title)));
         results.forEach((date, ids) -> write(Paths.results(date), ids.isEmpty() ? null
-                : Markdown.index(VaultData.RESULT_HEADING, ids, this::title)));
+                : ResultsIndex.write(ids, this::title, this::closedStatus)));
         journal.commit(writes);
         data.tasks.putAll(changed);
         for (Task task : changed.values()) {
@@ -204,6 +205,11 @@ final class VaultEdit {
         Task target = changed.get(other);
         if (target == null) target = data.loadTask(other);
         changed.put(other, target.relate(relation.reverse(), id, add));
+    }
+
+    private Task.Status closedStatus(UUID id) {
+        Task updated = changed.get(id);
+        return updated == null ? data.closedIndex.get(id).status() : updated.status();
     }
 
     private String title(UUID id) {

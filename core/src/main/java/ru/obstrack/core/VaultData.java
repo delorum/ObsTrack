@@ -16,7 +16,6 @@ import java.util.regex.Pattern;
 final class VaultData {
     static final String FORMAT = "# ObsTrack\n\nВерсия формата: 1\n";
     static final String PLAN_HEADING = "План";
-    static final String RESULT_HEADING = "Итоги";
     static final List<String> DEFAULT_LOCATIONS = List.of(Task.ANYWHERE, "Квартира", "Дача", "За ноутом", "Работа");
     private static final Pattern TASK_BUCKET = Pattern.compile("[0-9a-f]{2}");
     private static final Pattern DATE = Pattern.compile("\\d{4}-\\d{2}-\\d{2}");
@@ -105,7 +104,7 @@ final class VaultData {
 
     void readPlan(LocalDate day) throws IOException {
         String path = Paths.plan(day);
-        List<UUID> ids = readDayFile(path, PLAN_HEADING);
+        List<UUID> ids = readDayFile(path, text -> Markdown.index(text, PLAN_HEADING));
         if (!ids.equals(plans.getOrDefault(day, List.of())))
             throw needsSync(path, "план отличается от записи в Планы.md");
     }
@@ -113,7 +112,7 @@ final class VaultData {
     void readResults(LocalDate day) throws IOException {
         if (results.containsKey(day)) return;
         String path = Paths.results(day);
-        List<UUID> ids = readDayFile(path, RESULT_HEADING);
+        List<UUID> ids = readDayFile(path, text -> List.copyOf(ResultsIndex.read(text).keySet()));
         var expected = closedByDay.get(day);
         if (!new LinkedHashSet<>(ids).equals(expected == null ? java.util.Set.of() : expected))
             throw needsSync(path, "состав итогов отличается от Завершенные.md");
@@ -128,12 +127,12 @@ final class VaultData {
         }
     }
 
-    private List<UUID> readDayFile(String path, String heading) throws IOException {
+    private List<UUID> readDayFile(String path, Function<String, List<UUID>> parse) throws IOException {
         String content = raw.get(path);
         if (content == null) content = store.read(path);
         if (content == null) return List.of();
         try {
-            var ids = Markdown.index(content, heading);
+            var ids = parse.apply(content);
             if (new LinkedHashSet<>(ids).size() != ids.size())
                 throw new IllegalArgumentException("Повторяющаяся задача");
             raw.put(path, content);
@@ -202,7 +201,7 @@ final class VaultData {
             var ids = preserveOrder(results.getOrDefault(day, List.of()),
                     closedByDay.getOrDefault(day, new LinkedHashSet<>()));
             String path = Paths.results(day);
-            repair(changes, path, raw.get(path), ids.isEmpty() ? null : Markdown.index(RESULT_HEADING, ids, this::title));
+            repair(changes, path, raw.get(path), ids.isEmpty() ? null : ResultsIndex.write(ids, this::title, id -> closed.get(id).status()));
         }
         var activePlans = new TreeMap<LocalDate, List<UUID>>();
         for (var entry : plans.entrySet()) {
@@ -313,7 +312,7 @@ final class VaultData {
                     if (date.isBefore(today)) plans.put(date, file(store, path, text -> List.<UUID>of()));
                     else plans.put(date, file(store, path, text -> Markdown.index(text, PLAN_HEADING)));
                 }
-                case "Итоги.md" -> results.put(date, file(store, path, text -> tryIndex(text, Markdown::link)));
+                case "Итоги.md" -> results.put(date, file(store, path, text -> tryIndex(text, ResultsIndex::link)));
                 default -> throw invalid(path, "неизвестный файл");
             }
         }

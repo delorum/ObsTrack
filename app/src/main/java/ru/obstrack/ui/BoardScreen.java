@@ -34,7 +34,7 @@ import ru.obstrack.core.Board.Card;
 import ru.obstrack.core.Task;
 
 public final class BoardScreen implements BoardRows.Actions {
-    public interface Actions {
+    public interface Actions extends CalendarDialog.MonthLoader {
         void edit(Card task, LocalDate openedDay);
         void loadDetails(Card task, Runnable ready);
         void status(UUID id, Task.Status status);
@@ -109,7 +109,7 @@ public final class BoardScreen implements BoardRows.Actions {
         dayBar = Ui.row(context);
         Ui.pad(dayBar, 10, 0);
         Ui.icon(dayBar, Ui.icon(context, R.drawable.ic_left, "Предыдущий день", () -> showDay(day.minusDays(1))));
-        dateLabel = Ui.action(context, "", () -> CalendarDialog.show(context, day, false, board, null, null, this::showDay));
+        dateLabel = Ui.action(context, "", () -> CalendarDialog.show(context, day, false, actions, null, null, this::showDay));
         dateLabel.setGravity(Gravity.CENTER);
         Ui.add(dayBar, dateLabel, 0, Ui.WRAP, 1);
         Ui.icon(dayBar, Ui.icon(context, R.drawable.ic_right, "Следующий день", () -> showDay(day.plusDays(1))));
@@ -408,7 +408,7 @@ public final class BoardScreen implements BoardRows.Actions {
     }
 
     private void choosePlanDate(Card task) {
-        CalendarDialog.show(context, null, false, board, LocalDate.now(), task.due(),
+        CalendarDialog.show(context, null, false, actions, LocalDate.now(), task.due(),
                 date -> actions.schedule(task, date, true));
     }
 
@@ -428,7 +428,7 @@ public final class BoardScreen implements BoardRows.Actions {
                         if (index == 0) actions.status(task.id(), Task.Status.DONE);
                         if (index == 1) actions.status(task.id(), Task.Status.CANCELLED);
                         if (index == 2) actions.move(task, null, from);
-                        if (index == 3) CalendarDialog.show(context, from, false, board, LocalDate.now(), task.due(),
+                        if (index == 3) CalendarDialog.show(context, from, false, actions, LocalDate.now(), task.due(),
                                 date -> {
                                     if (!from.equals(date)) actions.reschedule(task, from, date);
                                 });

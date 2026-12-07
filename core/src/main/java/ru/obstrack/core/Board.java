@@ -24,7 +24,6 @@ public final class Board {
     private final Map<UUID, List<LocalDate>> upcoming;
     private final Map<UUID, String> titles;
     private final Map<UUID, ClosedIndex.Entry> closedIndex;
-    private final Map<LocalDate, DayCounts> closedCounts;
     private final LocalDate today;
     public final List<String> locations;
     public final List<Trigger> triggers;
@@ -39,12 +38,6 @@ public final class Board {
         locations = List.copyOf(data.locations);
         triggers = data.triggers.values().stream().sorted(Comparator.comparing(Trigger::title)).collect(toList());
         closedIndex = data.closedIndex;
-        closedCounts = new HashMap<>();
-        data.closedByDay.forEach((date, ids) -> {
-            int solved = 0;
-            for (UUID id : ids) if (closedIndex.get(id).status() == Task.Status.DONE) solved++;
-            closedCounts.put(date, new DayCounts(0, solved, ids.size() - solved));
-        });
         titles = new HashMap<>();
         for (UUID id : backlog) titles.put(id, normalize(openIndex.get(id).title()));
         data.closedIndex.forEach((id, entry) -> titles.put(id, normalize(entry.title())));
@@ -97,19 +90,6 @@ public final class Board {
         var finished = closed(date);
         if (past) finished = finished.stream().filter(task -> task.status() == Task.Status.DONE).collect(toList());
         return new DayView(past, past ? List.of() : planned(date), finished);
-    }
-
-    public record DayCounts(int planned, int solved, int otherClosed) {}
-
-    public DayCounts dayCounts(LocalDate date, LocalDate currentDate) {
-        int open = 0;
-        if (!date.isBefore(currentDate)) {
-            for (UUID id : plans.getOrDefault(date, List.of()))
-                if (!closedIndex.containsKey(id)) open++;
-        }
-        if (date.isAfter(currentDate)) return new DayCounts(open, 0, 0);
-        var closed = closedCounts.get(date);
-        return closed == null ? new DayCounts(open, 0, 0) : new DayCounts(open, closed.solved(), closed.otherClosed());
     }
 
     public boolean matchesPlanning(Card task, boolean scheduledOnly) {

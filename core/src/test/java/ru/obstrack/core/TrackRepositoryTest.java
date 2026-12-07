@@ -74,7 +74,7 @@ public final class TrackRepositoryTest {
         assertTrue(vault.readFiles.contains(Paths.task(active)));
         assertFalse(vault.readFiles.contains(Paths.results(yesterday)));
         assertFalse(vault.readFiles.contains(Paths.plan(TODAY)));
-        assertEquals(new Board.DayCounts(0, 1, 0), board().dayCounts(yesterday, TODAY));
+        assertEquals(new CalendarCounts.DayCounts(0, 1, 0), calendarCounts(yesterday, TODAY));
         assertEquals(archived.id(), board().searchLinks("Архивная", active.id(), Set.of()).get(0).id());
         assertEquals(List.of(archived.id()), cardIds(closed(yesterday)));
         assertFalse(vault.readFiles.contains(Paths.task(archived)));
@@ -105,7 +105,7 @@ public final class TrackRepositoryTest {
         assertTrue(vault.listedDirectories.contains(Paths.DAYS));
         assertTrue(vault.listedDirectories.contains(Paths.TASKS));
         assertEquals(List.of(first.id(), second.id()), List.copyOf(BacklogIndex.read(vault.read(Paths.BACKLOG)).keySet()));
-        assertEquals(List.of(archived.id()), Markdown.index(vault.read(Paths.results(yesterday)), "Итоги"));
+        assertEquals(List.of(archived.id()), List.copyOf(ResultsIndex.read(vault.read(Paths.results(yesterday))).keySet()));
         assertEquals(List.of(first.id(), second.id()), PlanIndex.read(vault.read(Paths.PLANS)).get(TODAY));
         assertEquals(List.of(first.id(), second.id()), ids(board().planned(TODAY)));
         assertEquals(List.of(archived.id()), cardIds(closed(yesterday)));
@@ -550,7 +550,7 @@ public final class TrackRepositoryTest {
         assertEquals(List.of(future.id(), morning.id()),
                 ids(board().searchBacklog("План", Set.of("Дача"), true)));
         assertEquals(List.of(old.id()), ids(board().searchBacklog("План", Set.of("Дача"), false)));
-        assertEquals(new Board.DayCounts(2, 0, 0), board().dayCounts(tomorrow, TODAY));
+        assertEquals(new CalendarCounts.DayCounts(2, 0, 0), calendarCounts(tomorrow, TODAY));
 
         Task futurePlanned = repo.task(future.id());
         assertThrows(IOException.class, () -> repo.save(futurePlanned, futurePlanned, yesterday, NOW));
@@ -562,9 +562,9 @@ public final class TrackRepositoryTest {
         repo.status(old.id(), Task.Status.CANCELLED, yesterday, NOW);
         repo.status(elsewhere.id(), Task.Status.DUPLICATE, yesterday, NOW);
         reopen();
-        assertEquals(new Board.DayCounts(0, 1, 2), board().dayCounts(yesterday, TODAY));
-        assertEquals(new Board.DayCounts(0, 0, 0), board().dayCounts(tomorrow, TODAY));
-        assertEquals(new Board.DayCounts(1, 0, 0), board().dayCounts(TODAY, TODAY));
+        assertEquals(new CalendarCounts.DayCounts(0, 1, 2), calendarCounts(yesterday, TODAY));
+        assertEquals(new CalendarCounts.DayCounts(0, 0, 0), calendarCounts(tomorrow, TODAY));
+        assertEquals(new CalendarCounts.DayCounts(1, 0, 0), calendarCounts(TODAY, TODAY));
         assertEquals(List.of(morning.id()), ids(board().searchBacklog("", Set.of(), true)));
     }
 
@@ -751,7 +751,7 @@ public final class TrackRepositoryTest {
         assertTrue(past.past());
         assertTrue(past.planned().isEmpty());
         assertEquals(List.of(solved.id()), cardIds(past.finished()));
-        assertEquals(new Board.DayCounts(0, 1, 2), snapshot.dayCounts(TODAY, TODAY.plusDays(1)));
+        assertEquals(new CalendarCounts.DayCounts(0, 1, 2), calendarCounts(TODAY, TODAY.plusDays(1)));
     }
 
     @Test public void calendarTodayIncludesOpenPlansAndBothClosedCounts() throws Exception {
@@ -763,7 +763,73 @@ public final class TrackRepositoryTest {
         repo.status(solved.id(), Task.Status.DONE, TODAY, NOW);
         repo.status(cancelled.id(), Task.Status.CANCELLED, TODAY, NOW);
         reopen();
-        assertEquals(new Board.DayCounts(1, 1, 1), board().dayCounts(TODAY, TODAY));
+        assertEquals(new CalendarCounts.DayCounts(1, 1, 1), calendarCounts(TODAY, TODAY));
+    }
+
+    @Test public void calendarReadsOnlyTheRequestedDayAndUsesStatusesWithoutTheArchive() throws Exception {
+        Task active = create("Открытая задача из плана");
+        Task solved = create("Закрытая задача из плана");
+        Task other = create("Отменённая задача");
+        repo.schedule(solved.id(), TODAY, true, NOW);
+        repo.status(solved.id(), Task.Status.DONE, TODAY, NOW);
+        repo.status(other.id(), Task.Status.CANCELLED, TODAY, NOW);
+
+        // A daily file synchronized from outside is counted even before the plan index is refreshed.
+        vault.write(Paths.plan(TODAY), Markdown.index("План", List.of(active.id(), solved.id()),
+                id -> id.equals(active.id()) ? active.title() : solved.title()));
+        vault.delete(Paths.CLOSED);
+        vault.delete(Paths.task(solved));
+        vault.delete(Paths.task(other));
+        vault.listedDirectories.clear();
+        vault.readFiles.clear();
+
+        assertEquals(new CalendarCounts.DayCounts(1, 1, 1), calendarCounts(TODAY, TODAY));
+        assertEquals(List.of(Paths.day(TODAY)), vault.listedDirectories);
+        assertEquals(List.of(Paths.plan(TODAY), Paths.BACKLOG, Paths.results(TODAY)), vault.readFiles);
+        vault.readFiles.clear();
+        assertEquals(new CalendarCounts.DayCounts(0, 0, 0), calendarCounts(TODAY.plusMonths(1), TODAY));
+        assertTrue(vault.readFiles.isEmpty());
+    }
+
+    @Test public void synchronizingLegacyResultsAddsStatusesWithoutChangingOrder() throws Exception {
+        Task solved = create("Выполнена <!-- obstrack:status");
+        Task cancelled = create("Отменена");
+        repo.status(solved.id(), Task.Status.DONE, TODAY, NOW);
+        repo.status(cancelled.id(), Task.Status.CANCELLED, TODAY, NOW);
+        vault.write(Paths.results(TODAY), Markdown.index(ResultsIndex.HEADING, List.of(solved.id(), cancelled.id()),
+                id -> id.equals(solved.id()) ? solved.title() : cancelled.title()));
+        reopen();
+        assertEquals(List.of(solved.id(), cancelled.id()), cardIds(closed(TODAY)));
+        vault.readFiles.clear();
+
+        assertEquals(new CalendarCounts.DayCounts(0, 0, 0, true), calendarCounts(TODAY, TODAY));
+        assertEquals(List.of(Paths.results(TODAY)), vault.readFiles);
+
+        repo.synchronize(TODAY);
+        var entries = ResultsIndex.read(vault.read(Paths.results(TODAY)));
+        assertEquals(List.of(solved.id(), cancelled.id()), List.copyOf(entries.keySet()));
+        assertEquals(Task.Status.DONE, entries.get(solved.id()));
+        assertEquals(Task.Status.CANCELLED, entries.get(cancelled.id()));
+        assertEquals(new CalendarCounts.DayCounts(0, 1, 1), calendarCounts(TODAY, TODAY));
+    }
+
+    @Test public void changingStatusOnTheSameDayUpdatesResultsAndRenamingKeepsTheStatus() throws Exception {
+        Task item = create("Старая подпись");
+        repo.status(item.id(), Task.Status.DONE, TODAY, NOW);
+        repo.status(item.id(), Task.Status.DUPLICATE, TODAY, NOW.plusMinutes(1));
+        assertEquals(new CalendarCounts.DayCounts(0, 0, 1), calendarCounts(TODAY, TODAY));
+
+        Task stored = repo.task(item.id());
+        Task renamed = stored.edit("Новая подпись", stored.details(), stored.motivation(), stored.due(), stored.after(),
+                stored.location(), stored.comments(), stored.links());
+        repo.save(stored, renamed, null, NOW.plusMinutes(2));
+        String oldResults = vault.read(Paths.results(TODAY));
+        assertTrue(oldResults.contains("|Старая подпись]]"));
+
+        repo.openDay(TODAY, TODAY);
+        String newResults = vault.read(Paths.results(TODAY));
+        assertTrue(newResults.contains("|Новая подпись]]"));
+        assertEquals(Task.Status.DUPLICATE, ResultsIndex.read(newResults).get(item.id()));
     }
 
     @Test public void linkSearchFindsClosedExactMatchesAheadOfOpenPrefixes() throws Exception {
@@ -941,6 +1007,10 @@ public final class TrackRepositoryTest {
 
     private static List<UUID> cardIds(List<Board.Card> cards) {
         return cards.stream().map(Board.Card::id).toList();
+    }
+
+    private CalendarCounts.DayCounts calendarCounts(LocalDate date, LocalDate today) throws IOException {
+        return new CalendarCounts(vault).read(date, today);
     }
 
     private Board board() { return repo.board(TODAY); }

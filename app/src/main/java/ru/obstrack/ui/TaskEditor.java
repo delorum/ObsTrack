@@ -46,7 +46,8 @@ public final class TaskEditor {
     private LocalDate closedOn;
     private LocalDate planned;
 
-    public TaskEditor(Context context, Board board, Task task, LocalDate initialPlan, Runnable back, Save save) {
+    public TaskEditor(Context context, Board board, Task task, LocalDate initialPlan,
+                      CalendarDialog.MonthLoader calendar, Runnable back, Save save) {
         this.context = context;
         this.board = board;
         original = task;
@@ -99,7 +100,7 @@ public final class TaskEditor {
                 }));
         Form.add(form.body, closedButton);
         planButton = Ui.action(context, "", () -> CalendarDialog.show(context, planned, true,
-                board, LocalDate.now(), due, date -> {
+                calendar, LocalDate.now(), due, date -> {
                     planned = date;
                     updateClosed();
                 }));
