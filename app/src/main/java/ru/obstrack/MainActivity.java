@@ -19,6 +19,7 @@ import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.time.YearMonth;
 import java.util.ArrayDeque;
+import java.util.ArrayList;
 import java.util.UUID;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -30,6 +31,7 @@ import ru.obstrack.core.CalendarCounts;
 import ru.obstrack.core.Task;
 import ru.obstrack.core.TrackRepository;
 import ru.obstrack.core.Trigger;
+import ru.obstrack.core.TriggerHistory;
 import ru.obstrack.storage.RecoveryBuffer;
 import ru.obstrack.storage.SafStorage;
 import ru.obstrack.ui.BoardScreen;
@@ -44,7 +46,8 @@ public final class MainActivity extends AppCompatActivity implements BoardScreen
     private static final ExecutorService IO = Executors.newSingleThreadExecutor();
     private final ExecutorService calendar = Executors.newSingleThreadExecutor();
     private final ExecutorService search = Executors.newSingleThreadExecutor();
-    private final ArrayDeque<TaskEditor> editors = new ArrayDeque<>();
+    private record Editor(Page page, View view, Runnable onReturn) {}
+    private final ArrayDeque<Editor> editors = new ArrayDeque<>();
     private FrameLayout shell;
     private View loading;
     private BoardScreen screen;
@@ -84,8 +87,7 @@ public final class MainActivity extends AppCompatActivity implements BoardScreen
             @Override public void handleOnBackPressed() {
                 if (busy) return;
                 switch (page) {
-                    case TASK -> closeEditor();
-                    case TRIGGER -> settings();
+                    case TASK, TRIGGER -> closeEditor();
                     case SETTINGS -> { if (board != null) showBoard(); else finish(); }
                     case BOARD -> finish();
                 }
@@ -153,7 +155,7 @@ public final class MainActivity extends AppCompatActivity implements BoardScreen
                     screen.board(snapshot, returnToday);
                     showBoard();
                     if (changes != null) notifyRefresh(changes);
-                    else processExpirations(next, now, pending, 0);
+                    else processExpirations(next, now, pending, 0, 0);
                     if (synchronize) Toast.makeText(this, "Синхронизация завершена", Toast.LENGTH_SHORT).show();
                 });
             } catch (Exception error) {
@@ -173,7 +175,7 @@ public final class MainActivity extends AppCompatActivity implements BoardScreen
         });
     }
 
-    private void processExpirations(TrackRepository repo, OffsetDateTime now, int pending, int cancelled) {
+    private void processExpirations(TrackRepository repo, OffsetDateTime now, int pending, int cancelled, int added) {
         processingExpirations = true;
         screen.expirationProgress(pending);
         IO.execute(() -> {
@@ -185,10 +187,10 @@ public final class MainActivity extends AppCompatActivity implements BoardScreen
                     if (isDestroyed()) return;
                     publish(snapshot);
                     if (remaining > 0) {
-                        processExpirations(repo, now, remaining, cancelled + changes.cancelled());
+                        processExpirations(repo, now, remaining, cancelled + changes.cancelled(), added + changes.added());
                     } else {
                         finishExpirations();
-                        notifyRefresh(new TrackRepository.Refresh(cancelled + changes.cancelled(), changes.added()));
+                        notifyRefresh(new TrackRepository.Refresh(cancelled + changes.cancelled(), added + changes.added()));
                     }
                 });
             } catch (Exception error) {
@@ -232,30 +234,50 @@ public final class MainActivity extends AppCompatActivity implements BoardScreen
             planned = board.preferredPlan(task.id(), openedDay, today);
         }
         var editor = new TaskEditor(this, board, task, planned, this, this::closeEditor,
-                id -> openTask(id, openedDay), (original, updated, oldDate, newDate) -> mutate(
+                id -> openTask(id, openedDay), this::openSourceTrigger,
+                (original, updated, oldDate, newDate) -> mutate(
                         repo -> repo.save(original, updated, oldDate, newDate, OffsetDateTime.now()), this::closeEditor));
+        pushEditor(new Editor(Page.TASK, editor.view(), () -> editor.updateBoard(board)));
+    }
+
+    private void pushEditor(Editor editor) {
         editors.addLast(editor);
-        show(Page.TASK, editor.view());
+        show(editor.page(), editor.view());
     }
 
     private void closeEditor() {
         if (busy) return;
-        editors.removeLast();
+        var closed = editors.removeLast();
         var previous = editors.peekLast();
-        if (previous == null) {
-            showBoard();
+        if (previous != null) {
+            previous.onReturn().run();
+            show(previous.page(), previous.view());
+        } else if (closed.page() == Page.TRIGGER) {
+            settings();
         } else {
-            previous.updateBoard(board);
-            show(Page.TASK, previous.view());
+            showBoard();
         }
+    }
+
+    private void openSourceTrigger(UUID id) {
+        board.triggers.stream().filter(trigger -> trigger.id().equals(id)).findFirst().ifPresent(this::editTrigger);
     }
 
     private void editTrigger(Trigger trigger) {
         if (busy || board == null) return;
-        var editor = new TriggerEditor(this, trigger, board.locations, this::settings,
-                value -> mutate(repo -> repo.saveTrigger(value, OffsetDateTime.now()), this::settings),
-                id -> mutate(repo -> repo.deleteTrigger(id), this::settings));
-        show(Page.TRIGGER, editor.view());
+        if (trigger == null) {
+            showTrigger(null, java.util.List.of());
+        } else {
+            var history = new ArrayList<TriggerHistory.Entry>();
+            mutate(repo -> history.addAll(repo.triggerHistory(trigger.id())), () -> showTrigger(trigger, history));
+        }
+    }
+
+    private void showTrigger(Trigger trigger, java.util.List<TriggerHistory.Entry> history) {
+        var editor = new TriggerEditor(this, trigger, board.locations, history, this::closeEditor,
+                value -> mutate(repo -> repo.saveTrigger(value, OffsetDateTime.now()), this::closeEditor),
+                id -> mutate(repo -> repo.deleteTrigger(id), this::closeEditor));
+        pushEditor(new Editor(Page.TRIGGER, editor.view(), () -> {}));
     }
 
     @Override public void status(UUID id, Task.Status status) {

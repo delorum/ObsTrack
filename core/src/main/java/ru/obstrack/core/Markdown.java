@@ -42,7 +42,7 @@ final class Markdown {
         meta.put("status_changed", task.statusChanged().toString());
         put(meta, "closed_on", task.closedOn());
         put(meta, "due", task.due());
-        put(meta, "after", task.after());
+        meta.put("index_on_close", task.indexOnClose());
         meta.put("location", task.location());
         put(meta, "trigger", task.trigger());
         for (var relation : Task.Relation.values()) {
@@ -101,9 +101,9 @@ final class Markdown {
         if (!newestFirst) Collections.reverse(entries);
         return new Task(id, doc.required("title"), content(doc.body.substring(DETAILS.length() + 1, motivation + 1)),
                 content(doc.body.substring(motivation + MOTIVATION.length() + 2, comments + 1)),
-                Task.Status.valueOf(doc.required("status")), OffsetDateTime.parse(doc.required("created")),
+                Task.Status.stored(doc.required("status")), OffsetDateTime.parse(doc.required("created")),
                 OffsetDateTime.parse(doc.required("status_changed")), doc.optional("closed_on", LocalDate::parse),
-                doc.optional("due", LocalDate::parse), doc.optional("after", LocalDate::parse),
+                doc.optional("due", LocalDate::parse), !Boolean.FALSE.equals(doc.optional("index_on_close", Boolean::valueOf)),
                 doc.required("location"), doc.optional("trigger", UUID::fromString), entries, links);
     }
 
@@ -116,7 +116,6 @@ final class Markdown {
         meta.put("interval", trigger.interval());
         put(meta, "start", trigger.start());
         if (trigger.deadlineDays() != null) meta.put("deadline_days", trigger.deadlineDays());
-        if (trigger.afterDays() != null) meta.put("after_days", trigger.afterDays());
         var body = new StringBuilder();
         if (!trigger.details().isEmpty() || !trigger.motivation().isEmpty()) {
             section(body, DETAILS, "Подробности", trigger.details());
@@ -138,7 +137,7 @@ final class Markdown {
         return new Trigger(id, doc.required("title"), doc.required("location"),
                 Trigger.Mode.valueOf(doc.required("mode")), Trigger.Unit.valueOf(doc.required("unit")),
                 Integer.parseInt(doc.required("interval")), LocalDate.parse(doc.required("start")),
-                doc.optional("deadline_days", Integer::parseInt), doc.optional("after_days", Integer::parseInt),
+                doc.optional("deadline_days", Integer::parseInt),
                 details, motivation);
     }
 

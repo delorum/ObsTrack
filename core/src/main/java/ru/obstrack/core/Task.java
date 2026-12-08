@@ -12,21 +12,23 @@ import java.util.UUID;
 
 public record Task(UUID id, String title, String details, String motivation, Status status,
                    OffsetDateTime created, OffsetDateTime statusChanged, LocalDate closedOn,
-                   LocalDate due, LocalDate after, String location, UUID trigger,
+                   LocalDate due, boolean indexOnClose, String location, UUID trigger,
                    List<Comment> comments, Map<Relation, List<UUID>> links) {
     public static final String ANYWHERE = "Любое";
 
     public enum Status {
-        OPEN("Не сделано"), DONE("Решено"), CANCELLED("Отменено"), DUPLICATE("Дубликат");
+        OPEN("Не сделано"), DONE("Сделано"), CANCELLED("Отменено");
         public final String label;
         Status(String label) { this.label = label; }
+        static Status stored(String value) { return value.equals("DUPLICATE") ? CANCELLED : valueOf(value); }
         @Override public String toString() { return label; }
     }
 
     public enum Relation {
         PARENTS("Родители", "parents"), CHILDREN("Подзадачи", "children"),
         RELATED("Связанные", "related"), DUPLICATES("Дублирует", "duplicates"),
-        DUPLICATED_BY("Дубликаты", "duplicated_by");
+        DUPLICATED_BY("Дубликаты", "duplicated_by"),
+        DEPENDS_ON("Зависит от", "depends_on"), BLOCKS("Блокирует", "blocks");
         public final String label;
         public final String key;
         Relation(String label, String key) { this.label = label; this.key = key; }
@@ -38,6 +40,8 @@ public record Task(UUID id, String title, String details, String motivation, Sta
                 case RELATED -> RELATED;
                 case DUPLICATES -> DUPLICATED_BY;
                 case DUPLICATED_BY -> DUPLICATES;
+                case DEPENDS_ON -> BLOCKS;
+                case BLOCKS -> DEPENDS_ON;
             };
         }
     }
@@ -73,20 +77,20 @@ public record Task(UUID id, String title, String details, String motivation, Sta
 
     public static Task create(UUID id, String title, String location, OffsetDateTime now,
                               LocalDate due, UUID trigger) {
-        return create(id, title, location, now, due, null, trigger, "", "");
+        return create(id, title, location, now, due, trigger, "", "");
     }
 
     static Task create(UUID id, String title, String location, OffsetDateTime now, LocalDate due,
-                       LocalDate after, UUID trigger, String details, String motivation) {
-        return new Task(id, title, details, motivation, Status.OPEN, now, now, null, due, after,
+                       UUID trigger, String details, String motivation) {
+        return new Task(id, title, details, motivation, Status.OPEN, now, now, null, due, true,
                 location, trigger, List.of(), Map.of());
     }
 
     public Task edit(String title, String details, String motivation, LocalDate due,
-                     LocalDate after, String location, List<Comment> comments,
+                     boolean indexOnClose, String location, List<Comment> comments,
                      Map<Relation, List<UUID>> links) {
         return new Task(id, title, details, motivation, status, created, statusChanged, closedOn,
-                due, after, location, trigger, comments, links);
+                due, indexOnClose, location, trigger, comments, links);
     }
 
     public Task changeStatus(Status next, LocalDate date, OffsetDateTime now) {
@@ -100,13 +104,13 @@ public record Task(UUID id, String title, String details, String motivation, Sta
             message += "\nВыполнено задним числом: " + date;
         history.add(0, new Comment(UUID.randomUUID(), now, message, true));
         return new Task(id, title, details, motivation, next, created, next == status ? statusChanged : now,
-                date, due, after, location, trigger, history, links);
+                date, due, indexOnClose, location, trigger, history, links);
     }
 
     Task comment(OffsetDateTime now, String text) {
         var history = new ArrayList<>(comments);
         history.add(0, new Comment(UUID.randomUUID(), now, text, false));
-        return edit(title, details, motivation, due, after, location, history, links);
+        return edit(title, details, motivation, due, indexOnClose, location, history, links);
     }
 
     public Task relate(Relation type, UUID other, boolean add) {
@@ -116,7 +120,7 @@ public record Task(UUID id, String title, String details, String motivation, Sta
         if (add && !ids.contains(other)) ids.add(other);
         if (!add) ids.remove(other);
         changed.put(type, ids);
-        return edit(title, details, motivation, due, after, location, comments, changed);
+        return edit(title, details, motivation, due, indexOnClose, location, comments, changed);
     }
 
     public boolean deadlinePassed(LocalDate today) { return due != null && today.isAfter(due); }

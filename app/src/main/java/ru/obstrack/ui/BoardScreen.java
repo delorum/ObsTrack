@@ -318,11 +318,11 @@ public final class BoardScreen implements BoardRows.Actions {
             var view = board.dayView(day, LocalDate.now());
             for (Card task : view.planned()) items.add(row(task, false));
             if (view.past() && view.finished().isEmpty())
-                items.add(BoardRows.Row.message("За этот день нет решённых задач"));
+                items.add(BoardRows.Row.message("За этот день нет выполненных задач"));
             if (!view.past() && view.planned().isEmpty())
                 items.add(BoardRows.Row.message("На этот день ничего не запланировано"));
             if (!view.finished().isEmpty()) {
-                String heading = view.past() ? "Решено" : "Завершено";
+                String heading = view.past() ? "Сделано" : "Завершено";
                 items.add(BoardRows.Row.heading(heading + " · " + view.finished().size(), closedExpanded));
                 if (closedExpanded) for (Card task : view.finished()) items.add(row(task, false));
             }

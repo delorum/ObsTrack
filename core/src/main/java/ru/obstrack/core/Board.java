@@ -53,7 +53,7 @@ public final class Board {
 
     public Task task(UUID id) { return tasks.get(id); }
 
-    public record Card(UUID id, String title, Task.Status status, LocalDate due, LocalDate after,
+    public record Card(UUID id, String title, Task.Status status, LocalDate due,
                        String location, Task task) {
         public boolean deadlinePassed(LocalDate today) { return due != null && today.isAfter(due); }
     }
@@ -61,13 +61,13 @@ public final class Board {
     public Card card(UUID id) {
         var open = openIndex.get(id);
         if (open != null)
-            return new Card(id, open.title(), Task.Status.OPEN, open.due(), open.after(), open.location(), tasks.get(id));
+            return new Card(id, open.title(), Task.Status.OPEN, open.due(), open.location(), tasks.get(id));
         var entry = closedIndex.get(id);
         var task = tasks.get(id);
         if (entry != null)
-            return new Card(id, entry.title(), entry.status(), entry.due(), null, entry.location(), task);
+            return new Card(id, entry.title(), entry.status(), entry.due(), entry.location(), task);
         return task == null ? null
-                : new Card(id, task.title(), task.status(), task.due(), null, task.location(), task);
+                : new Card(id, task.title(), task.status(), task.due(), task.location(), task);
     }
 
     public List<LocalDate> upcoming(UUID id) { return upcoming.getOrDefault(id, List.of()); }
@@ -84,7 +84,7 @@ public final class Board {
 
     public List<Card> closed(LocalDate date) {
         return results.getOrDefault(date, List.of()).stream().map(entry -> new Card(entry.id(), entry.title(),
-                entry.status(), entry.due(), null, locations.contains(entry.location()) ? entry.location() : Task.ANYWHERE,
+                entry.status(), entry.due(), locations.contains(entry.location()) ? entry.location() : Task.ANYWHERE,
                 tasks.get(entry.id()))).collect(toList());
     }
 
@@ -107,7 +107,6 @@ public final class Board {
         for (UUID id : backlog) {
             Card task = card(id);
             if (!matchesPlanning(task, scheduledOnly)) continue;
-            if (task.after() != null && !today.isAfter(task.after())) continue;
             if (!places.isEmpty() && !places.contains(task.location())) continue;
             int match = rank(titles.get(id), key);
             if (match >= 0) matches.add(new Match(task, match, daysLeft(task)));

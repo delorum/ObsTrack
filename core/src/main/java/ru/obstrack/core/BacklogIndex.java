@@ -17,10 +17,10 @@ final class BacklogIndex {
     private static final String METADATA = " <!-- obstrack: ";
     private static final Gson JSON = new Gson();
 
-    record Entry(UUID id, String title, LocalDate due, LocalDate after, String location, UUID trigger) {
+    record Entry(UUID id, String title, LocalDate due, String location, UUID trigger) {
         static Entry from(Task task) {
             return task.status() == Task.Status.OPEN
-                    ? new Entry(task.id(), task.title(), task.due(), task.after(), task.location(), task.trigger())
+                    ? new Entry(task.id(), task.title(), task.due(), task.location(), task.trigger())
                     : null;
         }
 
@@ -36,7 +36,6 @@ final class BacklogIndex {
             var fields = new JsonObject();
             fields.addProperty("title", entry.title());
             if (entry.due() != null) fields.addProperty("due", entry.due().toString());
-            if (entry.after() != null) fields.addProperty("after", entry.after().toString());
             if (!entry.location().equals(Task.ANYWHERE)) fields.addProperty("location", entry.location());
             if (entry.trigger() != null) fields.addProperty("trigger", entry.trigger().toString());
             out.append("- ").append(Markdown.wiki(id, entry.title())).append(METADATA)
@@ -61,7 +60,7 @@ final class BacklogIndex {
             var location = fields.has("location") ? fields.get("location").getAsString() : Task.ANYWHERE;
             var trigger = fields.has("trigger") ? UUID.fromString(fields.get("trigger").getAsString()) : null;
             if (!wiki.equals(Markdown.wiki(id, title))
-                    || result.putIfAbsent(id, new Entry(id, title, due, after, location, trigger)) != null)
+                    || result.putIfAbsent(id, new Entry(id, title, due, location, trigger)) != null)
                 throw new IllegalArgumentException("Некорректная запись об открытой задаче: " + id);
         }
         return result;

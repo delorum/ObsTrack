@@ -107,7 +107,7 @@ public final class TrackRepository {
         if (original != null && original.status() == Task.Status.OPEN && updated.status() != Task.Status.OPEN) {
             var trigger = data.triggers.get(updated.trigger());
             if (trigger != null && !edit.hasOpenTrigger(trigger.id(), null))
-                addOccurrence(edit, trigger, edit.lastCompletion(trigger), now);
+                addOccurrence(edit, trigger, updated.closedOn(), now);
         }
         edit.commit();
     }
@@ -160,8 +160,17 @@ public final class TrackRepository {
         if (!data.locations.contains(trigger.location())) throw new IOException("Местоположение больше не существует");
         var edit = new VaultEdit(data, journal);
         edit.trigger(trigger.id(), trigger);
-        if (!edit.hasOpenTrigger(trigger.id(), null)) addOccurrence(edit, trigger, edit.lastCompletion(trigger), now);
+        if (!edit.hasOpenTrigger(trigger.id(), null) && edit.history(trigger.id()).isEmpty())
+            addOccurrence(edit, trigger, null, now);
+        edit.ensureHistory(trigger.id());
         edit.commit();
+    }
+
+    public List<TriggerHistory.Entry> triggerHistory(UUID id) throws IOException {
+        var edit = new VaultEdit(data, journal);
+        var entries = edit.ensureHistory(id);
+        edit.commit();
+        return entries;
     }
 
     public void deleteTrigger(UUID id) throws IOException {
@@ -186,6 +195,7 @@ public final class TrackRepository {
         var edit = new VaultEdit(data, journal);
         edit.deletePlansBefore(today);
         int cancelled = 0;
+        int added = 0;
         boolean moreExpired = false;
         var openTriggers = new HashSet<UUID>();
         for (UUID id : data.backlog) {
@@ -197,41 +207,38 @@ public final class TrackRepository {
                 }
                 var task = task(id);
                 edit.put(task.changeStatus(Task.Status.CANCELLED, today, now));
+                var trigger = data.triggers.get(task.trigger());
+                if (trigger != null && !edit.hasOpenTrigger(trigger.id(), null)) {
+                    addOccurrence(edit, trigger, today, now);
+                    openTriggers.add(trigger.id());
+                    added++;
+                }
                 cancelled++;
             } else if (entry.trigger() != null) {
                 openTriggers.add(entry.trigger());
             }
         }
-        if (moreExpired) {
-            edit.commit();
-            return new Refresh(cancelled, 0);
-        }
 
-        int added = 0;
-        for (Trigger trigger : data.triggers.values()) {
-            if (openTriggers.contains(trigger.id())) continue;
-            addOccurrence(edit, trigger, edit.lastCompletion(trigger), now);
-            added++;
+        if (!moreExpired) {
+            for (Trigger trigger : data.triggers.values()) {
+                if (openTriggers.contains(trigger.id()) || !edit.history(trigger.id()).isEmpty()) continue;
+                addOccurrence(edit, trigger, null, now);
+                added++;
+            }
         }
         edit.commit();
         return new Refresh(cancelled, added);
     }
 
-    private static void addOccurrence(VaultEdit edit, Trigger trigger, LocalDate lastCompletion,
+    private static void addOccurrence(VaultEdit edit, Trigger trigger, LocalDate closedOn,
                                       OffsetDateTime now) throws IOException {
-        var today = now.toLocalDate();
-        LocalDate slot = trigger.nextSlot(today, lastCompletion, edit::containsTask);
-        LocalDate planned = slot.isBefore(today) ? today : slot;
-        LocalDate dueStart = trigger.mode() == Trigger.Mode.AFTER_DONE ? planned : slot;
-        LocalDate due = trigger.deadlineDays() == null ? null : dueStart.plusDays(trigger.deadlineDays());
-        Integer delay = trigger.afterDays();
-        // The backlog shows a task starting on the day after its stored date.
-        LocalDate after = delay == null || delay == 0 ? null : today.plusDays(delay - 1L);
+        LocalDate slot = trigger.nextSlot(now.toLocalDate(), closedOn, edit::containsTask);
+        LocalDate due = trigger.deadlineDays() == null ? null : slot.plusDays(trigger.deadlineDays());
         UUID id = trigger.occurrence(slot);
-        Task task = Task.create(id, trigger.title(), trigger.location(), now, due, after, trigger.id(),
+        Task task = Task.create(id, trigger.title(), trigger.location(), now, due, trigger.id(),
                 trigger.details(), trigger.motivation()).comment(now, "Задача создана");
-        edit.put(plannedComment(task, planned, now));
-        edit.schedule(id, planned, true);
+        edit.put(plannedComment(task, slot, now));
+        edit.schedule(id, slot, true);
     }
 
     private static Task withEditHistory(Task original, Task updated, OffsetDateTime now) {

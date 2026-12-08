@@ -20,7 +20,7 @@ final class VaultEdit {
     private final Map<LocalDate, List<ResultsIndex.Entry>> results = new LinkedHashMap<>();
     private final List<Journal.Change> writes = new ArrayList<>();
     private List<UUID> backlog;
-    private Map<UUID, CompletionDates.Entry> completionChanges;
+    private final Map<UUID, List<TriggerHistory.Entry>> histories = new LinkedHashMap<>();
     private List<String> locations;
 
     VaultEdit(VaultData data, Journal journal) {
@@ -60,7 +60,7 @@ final class VaultEdit {
             if (!summary.equals(ResultsIndex.Entry.from(old))) replaceDayResult(newDate, summary);
         }
         if (isOpen && !Objects.equals(BacklogIndex.Entry.from(updated), data.openIndex.get(updated.id()))) backlog();
-        trackCompletion(old, updated);
+        trackHistory(old, updated);
     }
 
     boolean schedule(UUID id, LocalDate date, boolean add) {
@@ -108,49 +108,57 @@ final class VaultEdit {
             if (!locations.contains(entry.location())) data.loadTask(entry.id());
         for (Task task : data.tasks.values())
             if (!locations.contains(task.location()))
-                put(task.edit(task.title(), task.details(), task.motivation(), task.due(), task.after(),
+                put(task.edit(task.title(), task.details(), task.motivation(), task.due(), task.indexOnClose(),
                         Task.ANYWHERE, task.comments(), task.links()));
         for (Trigger trigger : data.triggers.values())
             if (!locations.contains(trigger.location()))
                 trigger(trigger.id(), new Trigger(trigger.id(), trigger.title(), Task.ANYWHERE, trigger.mode(),
                         trigger.unit(), trigger.interval(), trigger.start(), trigger.deadlineDays(),
-                        trigger.afterDays(), trigger.details(), trigger.motivation()));
+                        trigger.details(), trigger.motivation()));
     }
 
-    void trigger(UUID id, Trigger value) throws IOException {
-        triggers.put(id, value);
-        if (value == null && completionDates().containsKey(id)) changeCompletion(id, null);
+    void trigger(UUID id, Trigger value) { triggers.put(id, value); }
+
+    List<TriggerHistory.Entry> history(UUID id) throws IOException {
+        var changedHistory = histories.get(id);
+        return changedHistory == null ? data.history(id) : changedHistory;
     }
 
-    LocalDate lastCompletion(Trigger trigger) throws IOException {
-        if (trigger.mode() == Trigger.Mode.CALENDAR) return null;
-        var entry = completionDates().get(trigger.id());
-        return entry == null ? null : entry.date();
-    }
-
-    private void trackCompletion(Task original, Task updated) throws IOException {
-        UUID trigger = updated.trigger();
-        if (trigger == null || !data.triggers.containsKey(trigger)) return;
-        var before = CompletionDates.Entry.from(original);
-        var after = CompletionDates.Entry.from(updated);
-        if (Objects.equals(before, after)) return;
-
-        var current = completionDates().get(trigger);
-        if (current != null && current.task().equals(updated.id())) {
-            changeCompletion(trigger, after);
-        } else if (after != null && (current == null || CompletionDates.Entry.latest(current, after) != current)) {
-            changeCompletion(trigger, after);
+    List<TriggerHistory.Entry> ensureHistory(UUID id) throws IOException {
+        var entries = history(id);
+        if (histories.containsKey(id) || data.raw.containsKey(Paths.triggerHistory(id))) return entries;
+        for (var entry : data.openIndex.values()) {
+            if (id.equals(entry.trigger())) {
+                entries = List.of(TriggerHistory.Entry.from(data.loadTask(entry.id())));
+                break;
+            }
         }
+        histories.put(id, entries);
+        return entries;
     }
 
-    private Map<UUID, CompletionDates.Entry> completionDates() throws IOException {
-        return completionChanges == null ? data.completionDates() : completionChanges;
-    }
+    private void trackHistory(Task original, Task updated) throws IOException {
+        UUID id = updated.trigger();
+        if (id == null || !(triggers.containsKey(id) ? triggers.get(id) != null : data.triggers.containsKey(id))) return;
+        var entry = TriggerHistory.Entry.from(updated);
+        if (original != null && entry.equals(TriggerHistory.Entry.from(original))) return;
 
-    private void changeCompletion(UUID trigger, CompletionDates.Entry entry) throws IOException {
-        if (completionChanges == null) completionChanges = new HashMap<>(data.completionDates());
-        if (entry == null) completionChanges.remove(trigger);
-        else completionChanges.put(trigger, entry);
+        var entries = new ArrayList<>(history(id));
+        if (original == null) {
+            entries.add(0, entry);
+            histories.put(id, TriggerHistory.latest(entries));
+            return;
+        }
+        for (int i = 0; i < entries.size(); i++) {
+            if (entries.get(i).id().equals(updated.id())) {
+                entries.set(i, entry);
+                histories.put(id, List.copyOf(entries));
+                return;
+            }
+        }
+        // An open occurrence from an older app version may predate the history file.
+        if (original.status() == Task.Status.OPEN && !data.raw.containsKey(Paths.triggerHistory(id)))
+            histories.put(id, List.of(entry));
     }
 
     void commit() throws IOException {
@@ -167,7 +175,7 @@ final class VaultEdit {
         }
         var closedIndex = updatedClosedIndex();
         if (closedIndex != null) write(Paths.CLOSED, ClosedIndex.write(closedIndex));
-        if (completionChanges != null) write(Paths.COMPLETION_DATES, CompletionDates.write(completionChanges));
+        histories.forEach((id, entries) -> write(Paths.triggerHistory(id), TriggerHistory.write(entries)));
         changed.values().forEach(task -> write(Paths.task(task), Markdown.task(task, this::title)));
         triggers.forEach((id, value) -> write(Paths.trigger(id), value == null ? null : Markdown.trigger(value)));
         if (backlog != null) write(Paths.BACKLOG, BacklogIndex.write(backlog, this::openEntry));
@@ -184,7 +192,7 @@ final class VaultEdit {
             else data.openIndex.put(task.id(), entry);
         }
         if (closedIndex != null) data.setClosedIndex(closedIndex);
-        if (completionChanges != null) data.setCompletionDates(completionChanges);
+        data.histories.putAll(histories);
         triggers.forEach((id, value) -> {
             if (value == null) data.triggers.remove(id);
             else data.triggers.put(id, value);
@@ -205,12 +213,12 @@ final class VaultEdit {
         for (Task task : changed.values()) {
             UUID id = task.id();
             var before = (updated == null ? data.closedIndex : updated).get(id);
-            if (before != null && before.matches(task)) continue;
-            var after = ClosedIndex.Entry.from(task);
+            var after = task.indexOnClose() ? ClosedIndex.Entry.from(task) : null;
+            if (before != null && after != null && before.matches(task)) continue;
             var original = data.tasks.get(id);
-            // Editing an older repeat leaves it outside of the search index.
-            if (before == null && (after == null || original != null && original.status() != Task.Status.OPEN))
-                continue;
+            // An evicted repeat is added again only on closure or on an explicit opt-in.
+            if (before == null && (after == null || original != null && original.status() != Task.Status.OPEN
+                    && original.indexOnClose() && task.trigger() != null)) continue;
             if (updated == null) updated = new LinkedHashMap<>(data.closedIndex);
 
             if (task.trigger() != null) {

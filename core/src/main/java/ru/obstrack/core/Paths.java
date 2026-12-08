@@ -13,7 +13,7 @@ final class Paths {
     static final String BACKLOG = ROOT + "/Бэклог.md";
     static final String PLANS = ROOT + "/Планы.md";
     static final String CLOSED = ROOT + "/Завершенные.md";
-    static final String COMPLETION_DATES = ROOT + "/Состояние триггеров.md";
+    static final String TRIGGER_HISTORY = ROOT + "/История триггеров";
     static final String LOCATIONS = ROOT + "/Местоположения.md";
     static final String SCHEMA = ROOT + "/Формат.md";
     private static final String[] MONTHS = {"январь", "февраль", "март", "апрель", "май",
@@ -29,6 +29,7 @@ final class Paths {
         return TASKS + "/" + id.toString().substring(0, 2) + "/" + id + ".md";
     }
 
+    static String triggerHistory(UUID id) { return TRIGGER_HISTORY + "/" + id + ".md"; }
     static String trigger(UUID id) { return TRIGGERS + "/" + id + ".md"; }
     static String plan(LocalDate date) { return day(date) + "/План.md"; }
     static String results(LocalDate date) { return day(date) + "/Итоги.md"; }

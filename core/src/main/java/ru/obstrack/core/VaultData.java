@@ -31,7 +31,7 @@ final class VaultData {
     final Map<UUID, BacklogIndex.Entry> openIndex = new LinkedHashMap<>();
     List<UUID> backlog;
     List<String> locations;
-    private Map<UUID, CompletionDates.Entry> completionDates;
+    final Map<UUID, List<TriggerHistory.Entry>> histories = new HashMap<>();
     private final Storage store;
 
     private VaultData(Storage store) { this.store = store; }
@@ -79,25 +79,22 @@ final class VaultData {
         setClosedIndex(recent);
     }
 
-    Map<UUID, CompletionDates.Entry> completionDates() throws IOException {
-        if (completionDates == null) {
-            String markdown = store.read(Paths.COMPLETION_DATES);
-            if (markdown == null) {
-                completionDates = Map.of();
-            } else {
-                try {
-                    setCompletionDates(CompletionDates.read(markdown));
-                } catch (RuntimeException error) {
-                    throw needsSync(Paths.COMPLETION_DATES, error.getMessage());
-                }
-                raw.put(Paths.COMPLETION_DATES, markdown);
+    List<TriggerHistory.Entry> history(UUID id) throws IOException {
+        var cached = histories.get(id);
+        if (cached != null) return cached;
+        String path = Paths.triggerHistory(id);
+        String content = store.read(path);
+        List<TriggerHistory.Entry> entries = List.of();
+        if (content != null) {
+            try {
+                entries = TriggerHistory.read(content);
+            } catch (RuntimeException error) {
+                throw needsSync(path, error.getMessage());
             }
+            raw.put(path, content);
         }
-        return completionDates;
-    }
-
-    void setCompletionDates(Map<UUID, CompletionDates.Entry> dates) {
-        completionDates = Map.copyOf(dates);
+        histories.put(id, entries);
+        return entries;
     }
 
     void loadUnindexedTask(UUID id) throws IOException {
@@ -118,7 +115,7 @@ final class VaultData {
             } else if (closedIndex.containsKey(id)) {
                 if (!closedIndex.get(id).matches(task))
                     throw invalid(path, "задача отличается от записи в Завершенные.md");
-            } else if (task.trigger() == null || task.status() == Task.Status.OPEN) {
+            } else if (task.status() == Task.Status.OPEN) {
                 throw invalid(path, "задача отсутствует в индексах");
             }
             task = withKnownLocation(task, path);
@@ -229,7 +226,8 @@ final class VaultData {
         var data = new VaultData(store);
         var root = children(store, Paths.ROOT);
         var known = java.util.Set.of("Задачи", "Триггеры", "Хроника", "Формат.md", "Местоположения.md",
-                "Бэклог.md", "Завершенные.md", "Планы.md", "Состояние триггеров.md", "Архив повторов");
+                "Бэклог.md", "Завершенные.md", "Планы.md", "Состояние триггеров.md", "Архив повторов",
+                "История триггеров");
         for (String child : root.keySet())
             if (!known.contains(child)) throw invalid(Paths.ROOT + "/" + child, "неизвестный файл или папка");
         data.loadSettings();
@@ -247,18 +245,17 @@ final class VaultData {
         var open = new LinkedHashMap<UUID, BacklogIndex.Entry>();
         var closed = new LinkedHashMap<UUID, ClosedIndex.Entry>();
         var closedByDay = new TreeMap<LocalDate, LinkedHashSet<UUID>>();
-        var dates = new HashMap<UUID, CompletionDates.Entry>();
+        var triggerTasks = new HashMap<UUID, List<TriggerHistory.Entry>>();
         for (Task task : tasks.values()) {
             var entry = ClosedIndex.Entry.from(task);
             if (entry == null) {
                 open.put(task.id(), BacklogIndex.Entry.from(task));
             } else {
-                closed.put(task.id(), entry);
+                if (task.indexOnClose()) closed.put(task.id(), entry);
                 closedByDay.computeIfAbsent(task.closedOn(), day -> new LinkedHashSet<>()).add(task.id());
-                var completion = CompletionDates.Entry.from(task);
-                if (completion != null && triggers.containsKey(task.trigger()))
-                    dates.merge(task.trigger(), completion, CompletionDates.Entry::latest);
             }
+            if (task.trigger() != null && triggers.containsKey(task.trigger()))
+                triggerTasks.computeIfAbsent(task.trigger(), id -> new ArrayList<>()).add(TriggerHistory.Entry.from(task));
             for (var relation : task.links().entrySet()) {
                 for (UUID id : relation.getValue()) {
                     Task other = tasks.get(id);
@@ -272,9 +269,11 @@ final class VaultData {
                 preserveOrder(tryIndex(oldBacklog, BacklogIndex::link), open.keySet()), open::get));
         String oldClosed = store.read(Paths.CLOSED);
         repair(changes, Paths.CLOSED, oldClosed, ClosedIndex.write(repairedClosedIndex(closed, oldClosed, resultOrder)));
-        String oldDates = store.read(Paths.COMPLETION_DATES);
-        if (oldDates != null || !dates.isEmpty())
-            repair(changes, Paths.COMPLETION_DATES, oldDates, CompletionDates.write(dates));
+        for (UUID id : triggers.keySet()) {
+            String path = Paths.triggerHistory(id);
+            var entries = TriggerHistory.latest(triggerTasks.getOrDefault(id, List.of()));
+            repair(changes, path, store.read(path), TriggerHistory.write(entries));
+        }
         for (Task task : relocated) {
             String path = Paths.task(task);
             repair(changes, path, raw.get(path), Markdown.task(task, this::title));
@@ -390,11 +389,10 @@ final class VaultData {
 
     private Task withKnownLocation(Task task, String path) throws IOException {
         if (locations.contains(task.location())) return task;
-        if (task.trigger() == null || task.status() == Task.Status.OPEN
-                || closedIndex != null && closedIndex.containsKey(task.id()))
+        if (task.status() == Task.Status.OPEN || closedIndex != null && closedIndex.containsKey(task.id()))
             throw invalid(path, "неизвестное местоположение");
         // An older repeat can still reference a location removed after it left the index.
-        return task.edit(task.title(), task.details(), task.motivation(), task.due(), task.after(), Task.ANYWHERE,
+        return task.edit(task.title(), task.details(), task.motivation(), task.due(), task.indexOnClose(), Task.ANYWHERE,
                 task.comments(), task.links());
     }
 

@@ -95,7 +95,7 @@ final class ClosedIndex {
             var fields = JsonParser.parseString(line.substring(boundary + METADATA.length(), line.length() - 4))
                     .getAsJsonObject();
             String title = fields.get("title").getAsString();
-            Task.Status status = Task.Status.valueOf(fields.get("status").getAsString());
+            Task.Status status = Task.Status.stored(fields.get("status").getAsString());
             LocalDate date = LocalDate.parse(fields.get("closed_on").getAsString());
             UUID trigger = fields.has("trigger") ? UUID.fromString(fields.get("trigger").getAsString()) : null;
             LocalDate due = fields.has("due") ? LocalDate.parse(fields.get("due").getAsString()) : null;

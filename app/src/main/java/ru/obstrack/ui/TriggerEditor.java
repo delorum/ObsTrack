@@ -14,13 +14,13 @@ import java.util.function.Consumer;
 import ru.obstrack.R;
 import ru.obstrack.core.Task;
 import ru.obstrack.core.Trigger;
+import ru.obstrack.core.TriggerHistory;
 
 public final class TriggerEditor {
     private final Form form;
     private final Ui.Field title;
     private final Ui.Field interval;
     private final Ui.Field deadline;
-    private final Ui.Field after;
     private final Ui.Field details;
     private final Ui.Field motivation;
     private final UUID id;
@@ -29,7 +29,8 @@ public final class TriggerEditor {
     private LocalDate start;
     private String location;
 
-    public TriggerEditor(Context context, Trigger trigger, List<String> locations, Runnable back,
+    public TriggerEditor(Context context, Trigger trigger, List<String> locations, List<TriggerHistory.Entry> history,
+                         Runnable back,
                          Consumer<Trigger> save, Consumer<UUID> delete) {
         id = trigger == null ? UUID.randomUUID() : trigger.id();
         mode = trigger == null ? Trigger.Mode.CALENDAR : trigger.mode();
@@ -76,12 +77,41 @@ public final class TriggerEditor {
         deadline = form.field("Срок выполнения в днях", trigger == null || trigger.deadlineDays() == null
                 ? "" : trigger.deadlineDays().toString(), false);
         deadline.input().setInputType(InputType.TYPE_CLASS_NUMBER);
-        after = form.field("Сделать после, дней", trigger == null || trigger.afterDays() == null
-                ? "" : trigger.afterDays().toString(), false);
-        after.input().setInputType(InputType.TYPE_CLASS_NUMBER);
-        after.layout().setHelperText("От даты создания. 0 — показать сразу, 1 — завтра.");
         details = form.field("Детали реализации", trigger == null ? "" : trigger.details(), true);
         motivation = form.field("Зачем делать", trigger == null ? "" : trigger.motivation(), true);
+        if (trigger != null) addHistory(context, history);
+    }
+
+    private void addHistory(Context context, List<TriggerHistory.Entry> history) {
+        var list = Ui.column(context);
+        list.setVisibility(View.GONE);
+        var header = Ui.row(context);
+        String caption = "Последние задачи · " + history.size();
+        var toggle = Ui.icon(context, R.drawable.ic_right, "Раскрыть последние задачи", () -> {});
+        Ui.icon(header, toggle);
+        var label = Ui.action(context, caption, () -> toggle.performClick());
+        Ui.add(header, label, 0, Ui.WRAP, 1);
+        toggle.setOnClickListener(view -> {
+            boolean expanded = list.getVisibility() == View.VISIBLE;
+            list.setVisibility(expanded ? View.GONE : View.VISIBLE);
+            toggle.setImageResource(expanded ? R.drawable.ic_right : R.drawable.ic_down);
+            toggle.setContentDescription(expanded ? "Раскрыть последние задачи" : "Свернуть последние задачи");
+        });
+        Form.add(form.body, header);
+        if (history.isEmpty()) Form.add(list, Ui.label(context, "Задач пока нет", 14));
+        for (var entry : history) {
+            var row = Ui.column(context);
+            Ui.pad(row, 8, 8);
+            row.setBackground(Ui.surface());
+            Form.add(row, Ui.label(context, entry.title(), 15));
+            String dates = "Создана " + entry.created().toLocalDate();
+            if (entry.closedOn() != null) dates += " · Закрыта " + entry.closedOn();
+            var metadata = Ui.label(context, dates + " · " + entry.status().label, 13);
+            metadata.setTextColor(Ui.SECONDARY);
+            Form.add(row, metadata);
+            Form.add(list, row);
+        }
+        Form.add(form.body, list);
     }
 
     public View view() { return form.root; }
@@ -90,8 +120,7 @@ public final class TriggerEditor {
         try {
             int amount = Integer.parseInt(interval.text().strip());
             Integer due = deadline.text().isBlank() ? null : Integer.valueOf(deadline.text().strip());
-            Integer afterDays = after.text().isBlank() ? null : Integer.valueOf(after.text().strip());
-            var trigger = new Trigger(id, title.text(), location, mode, unit, amount, start, due, afterDays,
+            var trigger = new Trigger(id, title.text(), location, mode, unit, amount, start, due,
                     details.text(), motivation.text());
             Dialogs.dismissKeyboard(title.input());
             callback.accept(trigger);

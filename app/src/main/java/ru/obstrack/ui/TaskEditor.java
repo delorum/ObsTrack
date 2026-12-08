@@ -9,6 +9,8 @@ import android.widget.TextView;
 
 import androidx.appcompat.app.AlertDialog;
 
+import com.google.android.material.switchmaterial.SwitchMaterial;
+
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
@@ -39,17 +41,19 @@ public final class TaskEditor {
     private final LinearLayout linkPanel;
     private final TextView closedButton;
     private final TextView planButton;
+    private final TextView triggerLink;
     private final ArrayList<Task.Comment> comments;
     private final Map<Task.Relation, List<UUID>> links = new EnumMap<>(Task.Relation.class);
     private Task.Status status;
     private String location;
     private LocalDate due;
-    private LocalDate after;
+    private boolean indexOnClose;
     private LocalDate closedOn;
     private LocalDate planned;
 
     public TaskEditor(Context context, Board board, Task task, LocalDate initialPlan,
-                      CalendarDialog.MonthLoader calendar, Runnable back, Consumer<UUID> openLinked, Save save) {
+                      CalendarDialog.MonthLoader calendar, Runnable back, Consumer<UUID> openLinked,
+                      Consumer<UUID> openTrigger, Save save) {
         this.context = context;
         this.board = board;
         original = task;
@@ -62,7 +66,7 @@ public final class TaskEditor {
         status = task == null ? Task.Status.OPEN : task.status();
         location = task == null ? Task.ANYWHERE : task.location();
         due = task == null ? null : task.due();
-        after = task == null ? null : task.after();
+        indexOnClose = task == null || task.indexOnClose();
         closedOn = task == null ? null : task.closedOn();
 
         form = new Form(context, task == null ? "Новая задача" : "Задача", back);
@@ -89,12 +93,9 @@ public final class TaskEditor {
         Ui.add(selectors, placeButton, 0, Ui.WRAP, 1);
         Form.add(form.body, selectors);
 
-        var dates = Ui.row(context);
         var deadline = Form.date(context, "Сделать до", due, true, value -> due = value);
         deadline.setEnabled(!statusLocked);
-        Ui.add(dates, deadline, 0, Ui.WRAP, 1);
-        Ui.add(dates, Form.date(context, "Сделать после", after, true, value -> after = value), 0, Ui.WRAP, 1);
-        Form.add(form.body, dates);
+        Form.add(form.body, deadline);
 
         closedButton = Ui.action(context, "", () -> Dialogs.date(context,
                 closedOn == null ? LocalDate.now() : closedOn, date -> {
@@ -109,6 +110,27 @@ public final class TaskEditor {
                 }));
         Form.add(form.body, planButton);
         updateClosed();
+
+        var search = new SwitchMaterial(context);
+        search.setChecked(indexOnClose);
+        search.setText(searchLabel());
+        search.setTextColor(Ui.TEXT);
+        search.setMinHeight(Ui.dp(context, 48));
+        Ui.pad(search, 8, 0);
+        search.setOnCheckedChangeListener((button, checked) -> {
+            indexOnClose = checked;
+            search.setText(searchLabel());
+        });
+        Form.add(form.body, search);
+
+        triggerLink = task == null || task.trigger() == null ? null : Ui.action(context, "", () -> {
+            Dialogs.dismissKeyboard(title.input());
+            openTrigger.accept(task.trigger());
+        });
+        if (triggerLink != null) {
+            updateTrigger();
+            Form.add(form.body, triggerLink);
+        }
 
         details = form.field("Подробности", task == null ? "" : task.details(), true);
         motivation = form.field("Зачем делать", task == null ? "" : task.motivation(), true);
@@ -143,7 +165,20 @@ public final class TaskEditor {
 
     public void updateBoard(Board value) {
         board = value;
+        updateTrigger();
         renderLinks();
+    }
+
+    private void updateTrigger() {
+        if (triggerLink == null) return;
+        var source = board.triggers.stream().filter(trigger -> trigger.id().equals(original.trigger()))
+                .findFirst().orElse(null);
+        triggerLink.setText(source == null ? "Триггер удалён" : "Создано из триггера · " + source.title());
+        triggerLink.setEnabled(source != null);
+    }
+
+    private String searchLabel() {
+        return indexOnClose ? "Добавить в поиск после закрытия" : "Не добавлять в поиск после закрытия";
     }
 
     private void updateClosed() {
@@ -162,7 +197,7 @@ public final class TaskEditor {
         try {
             var now = OffsetDateTime.now();
             Task base = original == null ? Task.create(id, title.text(), location, now, due, null) : original;
-            Task updated = base.edit(title.text(), details.text(), motivation.text(), due, after, location, comments, links)
+            Task updated = base.edit(title.text(), details.text(), motivation.text(), due, indexOnClose, location, comments, links)
                     .changeStatus(status, closedOn, now);
             Dialogs.dismissKeyboard(title.input());
             callback.save(original, updated, previousPlan, planned);

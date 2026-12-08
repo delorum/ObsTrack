@@ -128,7 +128,7 @@ public final class CalendarDialog {
             var legendText = new SpannableStringBuilder();
             appendColor(legendText, "Запланировано", Ui.ACCENT);
             legendText.append(COUNTER_SEPARATOR);
-            appendColor(legendText, "Решено", SOLVED);
+            appendColor(legendText, "Сделано", SOLVED);
             legendText.append(COUNTER_SEPARATOR);
             appendColor(legendText, "Прочие", Ui.RED);
             legend.setText(legendText);
@@ -218,7 +218,7 @@ public final class CalendarDialog {
         if (counts != null) {
             int start = text.length();
             appendCounter(text, description, start, counts.planned(), "Запланировано", Ui.ACCENT);
-            appendCounter(text, description, start, counts.solved(), "Решено", SOLVED);
+            appendCounter(text, description, start, counts.solved(), "Сделано", SOLVED);
             appendCounter(text, description, start, counts.otherClosed(), "Прочие завершённые", Ui.RED);
             if (counts.oldResults()) description.append(" · Старый формат итогов");
             if (text.length() > start) text.setSpan(new RelativeSizeSpan(.65f), start, text.length(),

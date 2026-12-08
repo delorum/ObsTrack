@@ -15,13 +15,13 @@ public final class BoardScreenTest {
     private static final LocalDate DUE = LocalDate.of(2026, 12, 27);
 
     @Test public void showsLocationAndLongDeadlineInCardHint() {
-        var task = new Card(UUID.randomUUID(), "Дело", Task.Status.OPEN, DUE, null, "Дача", null);
+        var task = new Card(UUID.randomUUID(), "Дело", Task.Status.OPEN, DUE, "Дача", null);
         assertEquals(List.of("Дача", "До срока: 20 дн."), BoardScreen.taskHints(task, 20));
         assertEquals(List.of("Дача", "Срок сегодня"), BoardScreen.taskHints(task, 0));
     }
 
     @Test public void showsLocationAndDueDateForClosedTasks() {
-        var task = new Card(UUID.randomUUID(), "Дело", Task.Status.DONE, DUE, null, Task.ANYWHERE, null);
-        assertEquals(List.of("Любое", "Сделать до: 2026-12-27", "Решено"), BoardScreen.taskHints(task, -1));
+        var task = new Card(UUID.randomUUID(), "Дело", Task.Status.DONE, DUE, Task.ANYWHERE, null);
+        assertEquals(List.of("Любое", "Сделать до: 2026-12-27", "Сделано"), BoardScreen.taskHints(task, -1));
     }
 }

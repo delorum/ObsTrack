@@ -42,12 +42,12 @@ final class ResultsIndex {
             if (suffix.isEmpty()) {
                 entry = new Entry(id, wiki, null, null, null, null);
             } else if (suffix.startsWith(STATUS) && suffix.endsWith(END)) {
-                var status = Task.Status.valueOf(suffix.substring(STATUS.length(), suffix.length() - END.length()));
+                var status = Task.Status.stored(suffix.substring(STATUS.length(), suffix.length() - END.length()));
                 entry = new Entry(id, wiki, null, status, null, null);
             } else if (suffix.startsWith(RESULT) && suffix.endsWith(END)) {
                 var fields = JsonParser.parseString(suffix.substring(RESULT.length(), suffix.length() - END.length()))
                         .getAsJsonObject();
-                var status = Task.Status.valueOf(fields.get("status").getAsString());
+                var status = Task.Status.stored(fields.get("status").getAsString());
                 var due = fields.has("due") ? LocalDate.parse(fields.get("due").getAsString()) : null;
                 String location = fields.has("location") ? fields.get("location").getAsString() : Task.ANYWHERE;
                 entry = new Entry(id, wiki, fields.get("title").getAsString(), status, due, location);
