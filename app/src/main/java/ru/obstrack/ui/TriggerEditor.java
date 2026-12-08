@@ -2,7 +2,10 @@ package ru.obstrack.ui;
 
 import android.content.Context;
 import android.text.InputType;
+import android.util.TypedValue;
 import android.view.View;
+import android.widget.LinearLayout;
+import android.widget.TextView;
 
 import androidx.appcompat.app.AlertDialog;
 
@@ -24,14 +27,19 @@ public final class TriggerEditor {
     private final Ui.Field details;
     private final Ui.Field motivation;
     private final UUID id;
+    private final LinearLayout historyList;
+    private final Consumer<UUID> openTask;
+    private TextView historyCaption;
+    private List<TriggerHistory.Entry> shownHistory;
     private Trigger.Mode mode;
     private Trigger.Unit unit;
     private LocalDate start;
     private String location;
 
     public TriggerEditor(Context context, Trigger trigger, List<String> locations, List<TriggerHistory.Entry> history,
-                         Runnable back,
-                         Consumer<Trigger> save, Consumer<UUID> delete) {
+                         Runnable back, Consumer<UUID> openTask, Consumer<Trigger> save, Consumer<UUID> delete) {
+        this.openTask = openTask;
+        historyList = Ui.column(context);
         id = trigger == null ? UUID.randomUUID() : trigger.id();
         mode = trigger == null ? Trigger.Mode.CALENDAR : trigger.mode();
         unit = trigger == null ? Trigger.Unit.DAYS : trigger.unit();
@@ -79,39 +87,62 @@ public final class TriggerEditor {
         deadline.input().setInputType(InputType.TYPE_CLASS_NUMBER);
         details = form.field("Детали реализации", trigger == null ? "" : trigger.details(), true);
         motivation = form.field("Зачем делать", trigger == null ? "" : trigger.motivation(), true);
-        if (trigger != null) addHistory(context, history);
+        if (trigger != null) {
+            addHistory(context);
+            updateHistory(history);
+        }
     }
 
-    private void addHistory(Context context, List<TriggerHistory.Entry> history) {
-        var list = Ui.column(context);
-        list.setVisibility(View.GONE);
+    private void addHistory(Context context) {
+        historyList.setVisibility(View.GONE);
         var header = Ui.row(context);
-        String caption = "Последние задачи · " + history.size();
         var toggle = Ui.icon(context, R.drawable.ic_right, "Раскрыть последние задачи", () -> {});
         Ui.icon(header, toggle);
-        var label = Ui.action(context, caption, () -> toggle.performClick());
-        Ui.add(header, label, 0, Ui.WRAP, 1);
+        historyCaption = Ui.action(context, "", toggle::performClick);
+        Ui.add(header, historyCaption, 0, Ui.WRAP, 1);
         toggle.setOnClickListener(view -> {
-            boolean expanded = list.getVisibility() == View.VISIBLE;
-            list.setVisibility(expanded ? View.GONE : View.VISIBLE);
+            boolean expanded = historyList.getVisibility() == View.VISIBLE;
+            historyList.setVisibility(expanded ? View.GONE : View.VISIBLE);
             toggle.setImageResource(expanded ? R.drawable.ic_right : R.drawable.ic_down);
             toggle.setContentDescription(expanded ? "Раскрыть последние задачи" : "Свернуть последние задачи");
         });
         Form.add(form.body, header);
-        if (history.isEmpty()) Form.add(list, Ui.label(context, "Задач пока нет", 14));
+        Form.add(form.body, historyList);
+    }
+
+    public void updateHistory(List<TriggerHistory.Entry> history) {
+        if (history.equals(shownHistory)) return;
+        shownHistory = List.copyOf(history);
+        historyCaption.setText("Последние задачи · " + history.size());
+        historyList.removeAllViews();
+        Context context = form.context;
+        if (history.isEmpty()) Form.add(historyList, Ui.label(context, "Задач пока нет", 14));
+
+        var selectable = new TypedValue();
+        context.getTheme().resolveAttribute(android.R.attr.selectableItemBackground, selectable, true);
         for (var entry : history) {
             var row = Ui.column(context);
             Ui.pad(row, 8, 8);
+            row.setMinimumHeight(Ui.dp(context, 48));
             row.setBackground(Ui.surface());
-            Form.add(row, Ui.label(context, entry.title(), 15));
+            row.setForeground(context.getDrawable(selectable.resourceId));
+            var name = Ui.label(context, entry.title(), 15);
+            name.setTextColor(Ui.ACCENT);
+            Form.add(row, name);
             String dates = "Создана " + entry.created().toLocalDate();
             if (entry.closedOn() != null) dates += " · Закрыта " + entry.closedOn();
-            var metadata = Ui.label(context, dates + " · " + entry.status().label, 13);
+            String summary = dates + " · " + entry.status().label;
+            var metadata = Ui.label(context, summary, 13);
             metadata.setTextColor(Ui.SECONDARY);
             Form.add(row, metadata);
-            Form.add(list, row);
+            row.setContentDescription(entry.title() + " · " + summary);
+            row.setFocusable(true);
+            row.setOnClickListener(view -> {
+                Dialogs.dismissKeyboard(title.input());
+                openTask.accept(entry.id());
+            });
+            Form.add(historyList, row);
         }
-        Form.add(form.body, list);
     }
 
     public View view() { return form.root; }

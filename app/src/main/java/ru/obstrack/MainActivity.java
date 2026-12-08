@@ -20,10 +20,12 @@ import java.time.OffsetDateTime;
 import java.time.YearMonth;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.function.BiConsumer;
+import java.util.function.Consumer;
 
 import ru.obstrack.core.Board;
 import ru.obstrack.core.Board.Card;
@@ -250,8 +252,8 @@ public final class MainActivity extends AppCompatActivity implements BoardScreen
         var closed = editors.removeLast();
         var previous = editors.peekLast();
         if (previous != null) {
-            previous.onReturn().run();
             show(previous.page(), previous.view());
+            previous.onReturn().run();
         } else if (closed.page() == Page.TRIGGER) {
             settings();
         } else {
@@ -266,18 +268,25 @@ public final class MainActivity extends AppCompatActivity implements BoardScreen
     private void editTrigger(Trigger trigger) {
         if (busy || board == null) return;
         if (trigger == null) {
-            showTrigger(null, java.util.List.of());
+            showTrigger(null, List.of());
         } else {
-            var history = new ArrayList<TriggerHistory.Entry>();
-            mutate(repo -> history.addAll(repo.triggerHistory(trigger.id())), () -> showTrigger(trigger, history));
+            loadTriggerHistory(trigger.id(), entries -> showTrigger(trigger, entries));
         }
     }
 
-    private void showTrigger(Trigger trigger, java.util.List<TriggerHistory.Entry> history) {
+    private void loadTriggerHistory(UUID id, Consumer<List<TriggerHistory.Entry>> complete) {
+        var history = new ArrayList<TriggerHistory.Entry>();
+        mutate(repo -> history.addAll(repo.triggerHistory(id)), () -> complete.accept(history));
+    }
+
+    private void showTrigger(Trigger trigger, List<TriggerHistory.Entry> history) {
         var editor = new TriggerEditor(this, trigger, board.locations, history, this::closeEditor,
+                id -> openTask(id, null),
                 value -> mutate(repo -> repo.saveTrigger(value, OffsetDateTime.now()), this::closeEditor),
                 id -> mutate(repo -> repo.deleteTrigger(id), this::closeEditor));
-        pushEditor(new Editor(Page.TRIGGER, editor.view(), () -> {}));
+        pushEditor(new Editor(Page.TRIGGER, editor.view(), () -> {
+            if (trigger != null) loadTriggerHistory(trigger.id(), editor::updateHistory);
+        }));
     }
 
     @Override public void status(UUID id, Task.Status status) {
