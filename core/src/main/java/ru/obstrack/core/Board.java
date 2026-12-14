@@ -92,9 +92,7 @@ public final class Board {
 
     public DayView dayView(LocalDate date, LocalDate currentDate) {
         boolean past = date.isBefore(currentDate);
-        var finished = closed(date);
-        if (past) finished = finished.stream().filter(task -> task.status() == Task.Status.DONE).collect(toList());
-        return new DayView(past, past ? List.of() : planned(date), finished);
+        return new DayView(past, past ? List.of() : planned(date), closed(date));
     }
 
     public boolean matchesPlanning(Card task, boolean scheduledOnly) {

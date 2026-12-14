@@ -1113,26 +1113,38 @@ public final class TrackRepositoryTest {
         assertThrows(IOException.class, () -> repo.save(saved, otherCreationDate, null, NOW));
     }
 
-    @Test public void whenDayBecomesHistoricalOnlySolvedTasksAppearWithoutReloading() throws Exception {
+    @Test public void historicalDayShowsCompletedAndCancelledTasksRegardlessOfSearchSetting() throws Exception {
         Task planned = create("Не выполнена");
         Task solved = create("Выполнена");
-        Task cancelled = create("Отменена");
-        Task duplicate = create("Дубликат");
+        Task cancelled = create("Видимая отмена");
+        Task hidden = create("Скрытая отмена");
         repo.schedule(planned.id(), TODAY, true, NOW);
         repo.status(solved.id(), Task.Status.DONE, TODAY, NOW);
         repo.status(cancelled.id(), Task.Status.CANCELLED, TODAY, NOW);
-        repo.status(duplicate.id(), Task.Status.CANCELLED, TODAY, NOW);
+        var optedOut = hidden.edit(hidden.title(), hidden.details(), hidden.motivation(), hidden.due(),
+                false, hidden.location(), hidden.comments(), hidden.links());
+        repo.save(hidden, optedOut.changeStatus(Task.Status.CANCELLED, TODAY, NOW), null, NOW);
         Board snapshot = board();
 
         var current = snapshot.dayView(TODAY, TODAY);
         assertEquals(List.of(planned.id()), ids(current.planned()));
-        assertEquals(3, current.finished().size());
+        assertEquals(List.of(hidden.id(), cancelled.id(), solved.id()), ids(current.finished()));
 
-        var past = snapshot.dayView(TODAY, TODAY.plusDays(1));
+        var tomorrow = TODAY.plusDays(1);
+        var past = snapshot.dayView(TODAY, tomorrow);
         assertTrue(past.past());
         assertTrue(past.planned().isEmpty());
-        assertEquals(List.of(solved.id()), cardIds(past.finished()));
-        assertEquals(new CalendarCounts.DayCounts(0, 1, 2), calendarCounts(TODAY, TODAY.plusDays(1)));
+        assertEquals(ids(current.finished()), ids(past.finished()));
+        assertEquals(new CalendarCounts.DayCounts(0, 1, 2), calendarCounts(TODAY, tomorrow));
+
+        repo.synchronize(tomorrow);
+        repo.openDay(TODAY, tomorrow);
+        var repaired = repo.board(tomorrow);
+        assertEquals(ids(past.finished()), ids(repaired.dayView(TODAY, tomorrow).finished()));
+        var found = repaired.searchLinks(cancelled.title(), planned.id(), Set.of());
+        assertEquals(List.of(cancelled.id()), ids(found));
+        assertEquals(Task.Status.CANCELLED, found.get(0).status());
+        assertTrue(repaired.searchLinks(hidden.title(), planned.id(), Set.of()).isEmpty());
     }
 
     @Test public void calendarTodayIncludesOpenPlansAndBothClosedCounts() throws Exception {
