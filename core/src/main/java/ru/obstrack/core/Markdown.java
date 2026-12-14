@@ -5,6 +5,8 @@ import static java.util.stream.Collectors.toList;
 import com.google.gson.Gson;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonParser;
+import com.google.gson.JsonPrimitive;
+import com.google.gson.JsonSyntaxException;
 
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
@@ -227,11 +229,26 @@ final class Markdown {
         var meta = new HashMap<String, JsonElement>();
         for (String line : input.substring(4, end).split("\n")) {
             int colon = line.indexOf(':');
-            if (colon < 1 || meta.putIfAbsent(line.substring(0, colon),
-                    JsonParser.parseString(line.substring(colon + 1).strip())) != null)
+            String key = colon < 1 ? "" : line.substring(0, colon);
+            if (key.isEmpty() || meta.putIfAbsent(key, propertyValue(key, line.substring(colon + 1).strip())) != null)
                 throw new IllegalArgumentException("Некорректное свойство: " + line);
         }
         return new Document(meta, input.substring(end + 5));
+    }
+
+    private static JsonElement propertyValue(String key, String value) {
+        try {
+            return JsonParser.parseString(value);
+        } catch (JsonSyntaxException error) {
+            boolean plainScalar = switch (key) {
+                case "title", "location", "created", "status_changed", "closed_on", "due", "start" -> true;
+                default -> false;
+            };
+            if (!plainScalar || value.startsWith("\"") || value.startsWith("'")
+                    || value.startsWith("[") || value.startsWith("{")) throw error;
+            // Obsidian can write titles and timestamps as unquoted YAML values.
+            return new JsonPrimitive(value);
+        }
     }
 
     private static String escape(String text) {

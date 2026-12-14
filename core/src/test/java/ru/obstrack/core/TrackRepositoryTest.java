@@ -696,6 +696,28 @@ public final class TrackRepositoryTest {
         assertEquals(List.of(target.id()), ids(closed(TODAY)));
     }
 
+    @Test public void syncDropsClosedTaskEditedInObsidianWithAnUnquotedTitle() throws Exception {
+        Task task = create("Проверить несколько заметок");
+        repo.status(task.id(), Task.Status.DONE, TODAY, NOW);
+        assertTrue(ClosedIndex.read(vault.read(Paths.CLOSED)).containsKey(task.id()));
+        String path = Paths.task(task);
+        String original = vault.read(path);
+        String edited = original.replace("title: \"Проверить несколько заметок\"", "title: Проверить несколько заметок")
+                .replace("created: \"" + NOW + "\"", "created: " + NOW)
+                .replace("status_changed: \"" + NOW + "\"", "status_changed: " + NOW)
+                .replace("index_on_close: true", "index_on_close: false");
+        assertNotEquals(original, edited);
+        vault.write(path, edited);
+
+        repo.synchronize(TODAY);
+
+        assertFalse(ClosedIndex.read(vault.read(Paths.CLOSED)).containsKey(task.id()));
+        assertEquals(edited, vault.read(path));
+        assertEquals(List.of(task.id()), ids(closed(TODAY)));
+        assertEquals(task.title(), repo.task(task.id()).title());
+        assertFalse(repo.task(task.id()).indexOnClose());
+    }
+
     @Test public void legacyDuplicateIsReadAsCancelledInTaskAndIndexes() throws Exception {
         var task = create("Старый дубликат");
         repo.status(task.id(), Task.Status.CANCELLED, TODAY, NOW);
