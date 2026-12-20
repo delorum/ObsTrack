@@ -54,7 +54,7 @@ public record Trigger(UUID id, String title, String location, Mode mode, Unit un
             period = Math.max(period, unit.chrono.between(from, to) / interval);
         }
         LocalDate slot = anchor.plus(period * interval, unit.chrono);
-        while (!slot.isAfter(today) || used.contains(occurrence(slot)))
+        while (slot.isBefore(today) || used.contains(occurrence(slot)))
             slot = anchor.plus(++period * interval, unit.chrono);
         return slot;
     }
