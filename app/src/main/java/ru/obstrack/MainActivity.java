@@ -223,10 +223,6 @@ public final class MainActivity extends AppCompatActivity implements BoardScreen
         mutate(repo -> repo.taskForEditor(id), () -> openEditor(board.task(id), openedDay));
     }
 
-    @Override public void loadDetails(Card card, Runnable ready) {
-        mutate(repo -> repo.task(card.id()), ready);
-    }
-
     private void openEditor(Task task, LocalDate openedDay) {
         LocalDate today = LocalDate.now();
         LocalDate planned = null;

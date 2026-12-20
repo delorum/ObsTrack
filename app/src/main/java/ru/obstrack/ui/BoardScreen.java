@@ -36,7 +36,6 @@ import ru.obstrack.core.Task;
 public final class BoardScreen implements BoardRows.Actions {
     public interface Actions extends CalendarDialog.MonthLoader {
         void edit(Card task, LocalDate openedDay);
-        void loadDetails(Card task, Runnable ready);
         void status(UUID id, Task.Status status);
         void schedule(Card task, LocalDate date, boolean add);
         void reschedule(Card task, LocalDate from, LocalDate to);
@@ -62,7 +61,6 @@ public final class BoardScreen implements BoardRows.Actions {
     private final BoardRows rows;
     private final ItemTouchHelper gestures;
     private final Set<String> placeFilter = new LinkedHashSet<>();
-    private final Set<UUID> expanded = new LinkedHashSet<>();
     private final android.widget.ImageButton filters;
     private Board board;
     private LocalDate day = LocalDate.now();
@@ -356,21 +354,8 @@ public final class BoardScreen implements BoardRows.Actions {
                 hints.add("В плане: " + String.join(", ", names) + (dates.size() > 2 ? " +" + (dates.size() - 2) : ""));
             }
         }
-        return BoardRows.Row.task(task, String.join(" · ", hints), urgent, expanded.contains(task.id()) && task.task() != null,
+        return BoardRows.Row.task(task, String.join(" · ", hints), urgent,
                 task.deadlinePassed(board.today()), withPlans);
-    }
-
-    @Override public void toggle(Card task) {
-        if (busy) return;
-        if (task.task() == null) {
-            actions.loadDetails(task, () -> {
-                expanded.add(task.id());
-                rows.expand(task.id(), true);
-            });
-            return;
-        }
-        if (!expanded.remove(task.id())) expanded.add(task.id());
-        rows.expand(task.id(), expanded.contains(task.id()));
     }
 
     @Override public void edit(Card task) { if (!busy) actions.edit(task, backlog ? null : day); }
