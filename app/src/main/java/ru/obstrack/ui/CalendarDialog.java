@@ -176,11 +176,11 @@ public final class CalendarDialog {
             cell.setTag(date);
             cell.setVisibility(date == null ? View.INVISIBLE : View.VISIBLE);
             if (date == null) continue;
-            boolean chosen = date.equals(selected);
+            boolean enabled = selectable(date, minimum, maximum);
+            boolean chosen = enabled && date.equals(selected);
             boolean current = date.equals(today);
-            boolean enabled = (minimum == null || !date.isBefore(minimum))
-                    && (maximum == null || !date.isAfter(maximum));
             cell.setEnabled(enabled);
+            cell.setClickable(enabled);
             cell.setTextColor(!enabled ? Ui.SECONDARY : chosen || current ? Ui.ACCENT : Ui.TEXT);
             bindDate(cell, date, null);
             cell.setSelected(chosen);
@@ -217,9 +217,10 @@ public final class CalendarDialog {
         var text = new SpannableStringBuilder(Integer.toString(date.getDayOfMonth()));
         if (counts != null) {
             int start = text.length();
-            appendCounter(text, description, start, counts.planned(), "Запланировано", Ui.ACCENT);
-            appendCounter(text, description, start, counts.solved(), "Сделано", SOLVED);
-            appendCounter(text, description, start, counts.otherClosed(), "Прочие завершённые", Ui.RED);
+            boolean enabled = cell.isEnabled();
+            appendCounter(text, description, start, counts.planned(), "Запланировано", enabled ? Ui.ACCENT : Ui.SECONDARY);
+            appendCounter(text, description, start, counts.solved(), "Сделано", enabled ? SOLVED : Ui.SECONDARY);
+            appendCounter(text, description, start, counts.otherClosed(), "Прочие завершённые", enabled ? Ui.RED : Ui.SECONDARY);
             if (counts.oldResults()) description.append(" · Старый формат итогов");
             if (text.length() > start) text.setSpan(new RelativeSizeSpan(.65f), start, text.length(),
                     Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
@@ -242,7 +243,13 @@ public final class CalendarDialog {
         text.setSpan(new ForegroundColorSpan(color), start, text.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
     }
 
+    static boolean selectable(LocalDate date, LocalDate minimum, LocalDate maximum) {
+        return date != null && (minimum == null || !date.isBefore(minimum))
+                && (maximum == null || !date.isAfter(maximum));
+    }
+
     private void select(LocalDate date) {
+        if (!selectable(date, minimum, maximum)) return;
         dialog.dismiss();
         result.accept(date);
     }
