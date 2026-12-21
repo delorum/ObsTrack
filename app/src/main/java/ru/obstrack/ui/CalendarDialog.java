@@ -43,7 +43,6 @@ public final class CalendarDialog {
     private static final DateTimeFormatter MONTH = DateTimeFormatter.ofPattern("LLLL yyyy", RU);
     private static final DateTimeFormatter DATE = DateTimeFormatter.ofPattern("d MMMM uuuu", RU);
     private static final String COUNTER_SEPARATOR = " · ";
-    private static final int SOLVED = 0xffa7cd65;
     private static final List<String> WEEKDAYS = List.of("пн", "вт", "ср", "чт", "пт", "сб", "вс");
 
     private final Context context;
@@ -118,7 +117,7 @@ public final class CalendarDialog {
                 cell.setTypeface(null, Typeface.BOLD);
                 cell.setOnClickListener(view -> select((LocalDate) view.getTag()));
                 cells[week * MonthGrid.COLUMNS + weekday] = cell;
-                row.addView(cell, cellLayout(loader == null ? 44 : 52));
+                row.addView(cell, cellLayout(loader == null ? 44 : 60));
             }
             content.addView(row);
         }
@@ -126,11 +125,13 @@ public final class CalendarDialog {
         if (loader != null) {
             var legend = Ui.label(context, "", 12);
             var legendText = new SpannableStringBuilder();
-            appendColor(legendText, "Запланировано", Ui.ACCENT);
+            appendColor(legendText, "В плане", Ui.TEXT);
             legendText.append(COUNTER_SEPARATOR);
-            appendColor(legendText, "Сделано", SOLVED);
+            appendColor(legendText, "Срочно", Ui.RED);
             legendText.append(COUNTER_SEPARATOR);
-            appendColor(legendText, "Прочие", Ui.RED);
+            appendColor(legendText, "Сделано", Ui.SOLVED);
+            legendText.append(COUNTER_SEPARATOR);
+            appendColor(legendText, "Отменено", Ui.SECONDARY);
             legend.setText(legendText);
             legend.setGravity(Gravity.CENTER);
             Ui.pad(legend, 0, 4);
@@ -218,9 +219,13 @@ public final class CalendarDialog {
         if (counts != null) {
             int start = text.length();
             boolean enabled = cell.isEnabled();
-            appendCounter(text, description, start, counts.planned(), "Запланировано", enabled ? Ui.ACCENT : Ui.SECONDARY);
-            appendCounter(text, description, start, counts.solved(), "Сделано", enabled ? SOLVED : Ui.SECONDARY);
-            appendCounter(text, description, start, counts.otherClosed(), "Прочие завершённые", enabled ? Ui.RED : Ui.SECONDARY);
+            appendCounter(text, description, start, counts.planned(), "В плане", enabled ? Ui.TEXT : Ui.SECONDARY);
+            appendCounter(text, description, start, counts.urgent(), "Срочно", enabled ? Ui.RED : Ui.SECONDARY);
+            int openCounters = Integer.signum(counts.planned()) + Integer.signum(counts.urgent());
+            int closedCounters = Integer.signum(counts.solved()) + Integer.signum(counts.otherClosed());
+            int closedStart = openCounters + closedCounters > 2 ? text.length() : start;
+            appendCounter(text, description, closedStart, counts.solved(), "Сделано", enabled ? Ui.SOLVED : Ui.SECONDARY);
+            appendCounter(text, description, closedStart, counts.otherClosed(), "Отменено", Ui.SECONDARY);
             if (counts.oldResults()) description.append(" · Старый формат итогов");
             if (text.length() > start) text.setSpan(new RelativeSizeSpan(.65f), start, text.length(),
                     Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
@@ -232,7 +237,7 @@ public final class CalendarDialog {
     private static void appendCounter(SpannableStringBuilder text, StringBuilder description, int start,
                                       int count, String label, int color) {
         if (count == 0) return;
-        text.append(text.length() == start ? "\n" : COUNTER_SEPARATOR);
+        text.append(text.length() == start ? "\n" : "·");
         appendColor(text, Integer.toString(count), color);
         description.append(COUNTER_SEPARATOR).append(label).append(": ").append(count);
     }

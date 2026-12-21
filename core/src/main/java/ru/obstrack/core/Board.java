@@ -15,7 +15,7 @@ import java.util.UUID;
 
 public final class Board {
     public static final int PAGE_SIZE = 30;
-    private static final long URGENT_DAYS = 8;
+    private static final long URGENT_DAYS = 7;
     private final Map<UUID, Task> tasks;
     private final Map<UUID, BacklogIndex.Entry> openIndex;
     private final List<UUID> backlog;
@@ -136,7 +136,11 @@ public final class Board {
         return task.due() == null ? Long.MAX_VALUE : ChronoUnit.DAYS.between(today, task.due());
     }
 
-    public boolean urgent(Card task) { return daysLeft(task) < URGENT_DAYS; }
+    static boolean urgent(LocalDate today, LocalDate due) {
+        return due != null && ChronoUnit.DAYS.between(today, due) < URGENT_DAYS;
+    }
+
+    public boolean urgent(Card task) { return urgent(today, task.due()); }
 
     private static String normalize(String value) { return value.toLowerCase(Locale.ROOT).replace('ё', 'е'); }
 

@@ -22,6 +22,7 @@ final class Ui {
     static final int TEXT = Color.rgb(230, 231, 236);
     static final int SECONDARY = Color.rgb(160, 171, 189);
     static final int ACCENT = Color.rgb(181, 163, 232);
+    static final int SOLVED = 0xffa7cd65;
     static final int RED = Color.rgb(255, 138, 148);
     static final int MATCH = ViewGroup.LayoutParams.MATCH_PARENT;
     static final int WRAP = ViewGroup.LayoutParams.WRAP_CONTENT;

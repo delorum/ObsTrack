@@ -220,7 +220,7 @@ public final class TrackRepositoryTest {
     }
 
     @Test public void syncingLegacyBacklogPreservesOrderAndStoresFilterFields() throws Exception {
-        Task after = create("После даты", "Дача", TODAY.plusDays(7));
+        Task after = create("После даты", "Дача", TODAY.plusDays(6));
         Task urgent = create("Срочная [задача] | тест", "Дача", TODAY.plusDays(2));
         vault.write(Paths.BACKLOG, "# Бэклог\n\n- " + Markdown.wiki(after.id(), after.title())
                 + "\n- " + Markdown.wiki(urgent.id(), urgent.title()) + "\n");
@@ -875,7 +875,7 @@ public final class TrackRepositoryTest {
     @Test public void backlogCombinesPrefixFuzzyPlaceDateAndUrgency() throws Exception {
         Task fuzzy = create("Большой рюкзак");
         Task prefix = create("Рюкзак синий");
-        Task urgent = create("Рюкзак новый", "Дача", TODAY.plusDays(7));
+        Task urgent = create("Рюкзак новый", "Дача", TODAY.plusDays(6));
         Task eightDays = create("Рюкзак через восемь дней", "Дача", TODAY.plusDays(8));
         Task hidden = create("Рюкзак скрытый", "Дача", null);
         Task after = create("Рюкзак доступный", "Дача", null);
@@ -1195,8 +1195,25 @@ public final class TrackRepositoryTest {
         assertTrue(repaired.searchLinks(hidden.title(), planned.id(), Set.of()).isEmpty());
     }
 
+    @Test public void calendarSplitsPlansUsingTheSameTodayAsTheList() throws Exception {
+        var soon = create("Скоро", Task.ANYWHERE, TODAY.plusDays(6));
+        var later = create("Через неделю", Task.ANYWHERE, TODAY.plusDays(7));
+        var day = TODAY.plusDays(3);
+        repo.schedule(soon.id(), day, true, NOW);
+        repo.schedule(later.id(), day, true, NOW);
+        assertTrue(board().urgent(board().card(soon.id())));
+        assertFalse(board().urgent(board().card(later.id())));
+        vault.readFiles.clear();
+        var reader = new CalendarCounts(vault);
+        assertEquals(new CalendarCounts.DayCounts(1, 1, 0, 0, false), reader.read(day, TODAY));
+        assertEquals(new CalendarCounts.DayCounts(0, 2, 0, 0, false), reader.read(day, TODAY.plusDays(1)));
+        assertEquals(List.of(Paths.plan(day), Paths.BACKLOG, Paths.plan(day)), vault.readFiles);
+    }
+
     @Test public void calendarTodayIncludesOpenPlansAndBothClosedCounts() throws Exception {
         Task planned = create("В плане");
+        Task urgent = create("Сегодня срок", Task.ANYWHERE, TODAY);
+        repo.schedule(urgent.id(), TODAY, true, NOW);
         Task solved = create("Сегодня решена");
         Task cancelled = create("Сегодня отменена");
         repo.schedule(planned.id(), TODAY, true, NOW);
@@ -1204,7 +1221,7 @@ public final class TrackRepositoryTest {
         repo.status(solved.id(), Task.Status.DONE, TODAY, NOW);
         repo.status(cancelled.id(), Task.Status.CANCELLED, TODAY, NOW);
         reopen();
-        assertEquals(new CalendarCounts.DayCounts(1, 1, 1), calendarCounts(TODAY, TODAY));
+        assertEquals(new CalendarCounts.DayCounts(1, 1, 1, 1, false), calendarCounts(TODAY, TODAY));
     }
 
     @Test public void calendarReadsOnlyTheRequestedDayAndUsesStatusesWithoutTheArchive() throws Exception {
@@ -1242,7 +1259,7 @@ public final class TrackRepositoryTest {
         reopen();
         vault.readFiles.clear();
 
-        assertEquals(new CalendarCounts.DayCounts(0, 0, 0, true), calendarCounts(TODAY, TODAY));
+        assertEquals(new CalendarCounts.DayCounts(0, 0, 0, 0, true), calendarCounts(TODAY, TODAY));
         assertEquals(List.of(Paths.results(TODAY)), vault.readFiles);
 
         repo.synchronize(TODAY);

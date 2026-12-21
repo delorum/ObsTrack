@@ -152,7 +152,11 @@ final class BoardRows extends RecyclerView.Adapter<BoardRows.Holder> {
             Card task = row.task;
             title.setText(task.title());
             title.setTypeface(null, row.urgent ? Typeface.BOLD : Typeface.NORMAL);
-            title.setTextColor(row.urgent ? Ui.RED : Ui.TEXT);
+            title.setTextColor(switch (task.status()) {
+                case OPEN -> row.urgent ? Ui.RED : Ui.TEXT;
+                case DONE -> Ui.SOLVED;
+                case CANCELLED -> Ui.SECONDARY;
+            });
             hint.setText(row.label);
             boolean showSearch = task.indexOnClose();
             int color = row.urgent ? Ui.RED : Ui.SECONDARY;
