@@ -220,7 +220,7 @@ public final class TrackRepositoryTest {
     }
 
     @Test public void syncingLegacyBacklogPreservesOrderAndStoresFilterFields() throws Exception {
-        Task after = create("После даты", "Дача", TODAY.plusDays(6));
+        Task after = create("После даты", "Дача", TODAY.plusDays(7));
         Task urgent = create("Срочная [задача] | тест", "Дача", TODAY.plusDays(2));
         vault.write(Paths.BACKLOG, "# Бэклог\n\n- " + Markdown.wiki(after.id(), after.title())
                 + "\n- " + Markdown.wiki(urgent.id(), urgent.title()) + "\n");
@@ -875,7 +875,7 @@ public final class TrackRepositoryTest {
     @Test public void backlogCombinesPrefixFuzzyPlaceDateAndUrgency() throws Exception {
         Task fuzzy = create("Большой рюкзак");
         Task prefix = create("Рюкзак синий");
-        Task urgent = create("Рюкзак новый", "Дача", TODAY.plusDays(6));
+        Task urgent = create("Рюкзак новый", "Дача", TODAY.plusDays(7));
         Task eightDays = create("Рюкзак через восемь дней", "Дача", TODAY.plusDays(8));
         Task hidden = create("Рюкзак скрытый", "Дача", null);
         Task after = create("Рюкзак доступный", "Дача", null);
@@ -1196,8 +1196,8 @@ public final class TrackRepositoryTest {
     }
 
     @Test public void calendarSplitsPlansUsingTheSameTodayAsTheList() throws Exception {
-        var soon = create("Скоро", Task.ANYWHERE, TODAY.plusDays(6));
-        var later = create("Через неделю", Task.ANYWHERE, TODAY.plusDays(7));
+        var soon = create("Скоро", Task.ANYWHERE, TODAY.plusDays(7));
+        var later = create("Через восемь дней", Task.ANYWHERE, TODAY.plusDays(8));
         var day = TODAY.plusDays(3);
         repo.schedule(soon.id(), day, true, NOW);
         repo.schedule(later.id(), day, true, NOW);

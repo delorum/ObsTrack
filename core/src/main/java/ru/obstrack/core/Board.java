@@ -112,7 +112,7 @@ public final class Board {
             if (match >= 0) matches.add(new Match(task, match, daysLeft(task)));
         }
         matches.sort(Comparator.comparingInt(Match::rank)
-                .thenComparingInt(match -> match.days < URGENT_DAYS ? 0 : 1));
+                .thenComparingInt(match -> match.days <= URGENT_DAYS ? 0 : 1));
         return matches.stream().map(Match::task).collect(toList());
     }
 
@@ -137,7 +137,7 @@ public final class Board {
     }
 
     static boolean urgent(LocalDate today, LocalDate due) {
-        return due != null && ChronoUnit.DAYS.between(today, due) < URGENT_DAYS;
+        return due != null && ChronoUnit.DAYS.between(today, due) <= URGENT_DAYS;
     }
 
     public boolean urgent(Card task) { return urgent(today, task.due()); }
