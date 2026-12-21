@@ -9,10 +9,12 @@ import android.widget.TextView;
 import androidx.appcompat.app.AlertDialog;
 
 import java.time.LocalDate;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Consumer;
 
 import ru.obstrack.R;
+import ru.obstrack.core.Task;
 
 final class Form {
     final Context context;
@@ -54,6 +56,14 @@ final class Form {
         var params = new LinearLayout.LayoutParams(Ui.MATCH, Ui.WRAP);
         if (column.getChildCount() > 0) params.topMargin = Ui.dp(column.getContext(), 8);
         column.addView(view, params);
+    }
+
+    static void selectLocation(Context context, List<String> places, String selected, Consumer<String> change) {
+        var options = new ArrayList<>(places);
+        options.add(0, Task.NO_LOCATION_LABEL);
+        select(context, options, Task.locationLabel(selected), value ->
+                change.accept(value.equals(Task.NO_LOCATION_LABEL)
+                        ? Task.NO_LOCATION : value));
     }
 
     static <T> void select(Context context, List<T> choices, T selected, Consumer<T> set) {

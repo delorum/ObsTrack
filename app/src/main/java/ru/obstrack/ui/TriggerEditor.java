@@ -44,7 +44,7 @@ public final class TriggerEditor {
         mode = trigger == null ? Trigger.Mode.CALENDAR : trigger.mode();
         unit = trigger == null ? Trigger.Unit.DAYS : trigger.unit();
         start = trigger == null ? LocalDate.now() : trigger.start();
-        location = trigger == null ? Task.ANYWHERE : trigger.location();
+        location = trigger == null ? Task.NO_LOCATION : trigger.location();
 
         form = new Form(context, trigger == null ? "Новый триггер" : "Триггер", back);
         if (trigger != null) form.icon(R.drawable.ic_delete, "Удалить триггер", () ->
@@ -61,10 +61,10 @@ public final class TriggerEditor {
             repeat.setText(value.toString());
         }));
         Ui.add(selectors, repeat, 0, Ui.WRAP, 1);
-        var place = Ui.action(context, location, () -> {});
-        place.setOnClickListener(v -> Form.select(context, locations, location, value -> {
+        var place = Ui.action(context, Task.locationLabel(location), () -> {});
+        place.setOnClickListener(v -> Form.selectLocation(context, locations, location, value -> {
             location = value;
-            place.setText(value);
+            place.setText(Task.locationLabel(value));
         }));
         Ui.add(selectors, place, 0, Ui.WRAP, 1);
         Form.add(form.body, selectors);

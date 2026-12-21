@@ -45,7 +45,7 @@ final class BacklogIndex {
             var fields = new JsonObject();
             fields.addProperty("title", entry.title());
             if (entry.due() != null) fields.addProperty("due", entry.due().toString());
-            if (!entry.location().equals(Task.ANYWHERE)) fields.addProperty("location", entry.location());
+            if (!entry.location().equals(Task.NO_LOCATION)) fields.addProperty("location", entry.location());
             if (entry.trigger() != null) fields.addProperty("trigger", entry.trigger().toString());
             if (entry.indexOnClose() != null) fields.addProperty("index_on_close", entry.indexOnClose());
             out.append("- ").append(Markdown.wiki(id, entry.title())).append(METADATA)
@@ -67,7 +67,7 @@ final class BacklogIndex {
             String title = fields.get("title").getAsString();
             var due = fields.has("due") ? LocalDate.parse(fields.get("due").getAsString()) : null;
             var after = fields.has("after") ? LocalDate.parse(fields.get("after").getAsString()) : null;
-            var location = fields.has("location") ? fields.get("location").getAsString() : Task.ANYWHERE;
+            var location = fields.has("location") ? Task.normalizeLocation(fields.get("location").getAsString()) : Task.NO_LOCATION;
             var trigger = fields.has("trigger") ? UUID.fromString(fields.get("trigger").getAsString()) : null;
             Boolean indexOnClose = fields.has("index_on_close") ? fields.get("index_on_close").getAsBoolean() : null;
             if (!wiki.equals(Markdown.wiki(id, title))

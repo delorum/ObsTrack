@@ -17,7 +17,7 @@ import java.util.regex.Pattern;
 final class VaultData {
     static final String FORMAT = "# ObsTrack\n\nВерсия формата: 1\n";
     static final String PLAN_HEADING = "План";
-    static final List<String> DEFAULT_LOCATIONS = List.of(Task.ANYWHERE, "Квартира", "Дача", "За ноутом", "Работа");
+    static final List<String> DEFAULT_LOCATIONS = List.of("Квартира", "Дача", "За ноутом", "Работа");
     private static final Pattern TASK_BUCKET = Pattern.compile("[0-9a-f]{2}");
     private static final Pattern DATE = Pattern.compile("\\d{4}-\\d{2}-\\d{2}");
 
@@ -46,7 +46,7 @@ final class VaultData {
         for (var entry : data.openIndex.values()) {
             if (data.closedIndex.containsKey(entry.id()))
                 throw needsSync(Paths.BACKLOG, "задача также записана в Завершенные.md: " + entry.title());
-            if (!data.locations.contains(entry.location()))
+            if (!data.knowsLocation(entry.location()))
                 throw needsSync(Paths.BACKLOG, "неизвестное местоположение: " + entry.location());
         }
         data.loadTriggers(store);
@@ -362,10 +362,10 @@ final class VaultData {
     }
 
     static void validateLocations(List<String> values) throws IOException {
-        if (!values.contains(Task.ANYWHERE) || values.stream().anyMatch(value ->
-                value.isBlank() || !value.equals(value.strip()) || value.contains("\n") || value.contains("\r"))
+        if (values.stream().anyMatch(value ->
+                value.isBlank() || value.equals(Task.NO_LOCATION_LABEL) || !value.equals(value.strip()) || value.contains("\n") || value.contains("\r"))
                 || values.stream().distinct().count() != values.size())
-            throw invalid(Paths.LOCATIONS, "проверьте значения и сохраните «Любое»");
+            throw invalid(Paths.LOCATIONS, "укажите уникальные местоположения. «Любое» зарезервировано");
     }
 
     private List<Task> loadAllTasks(Storage store) throws IOException {
@@ -387,12 +387,14 @@ final class VaultData {
         return relocated;
     }
 
+    boolean knowsLocation(String location) { return location.isEmpty() || locations.contains(location); }
+
     private Task withKnownLocation(Task task, String path) throws IOException {
-        if (locations.contains(task.location())) return task;
+        if (knowsLocation(task.location())) return task;
         if (task.status() == Task.Status.OPEN || closedIndex != null && closedIndex.containsKey(task.id()))
             throw invalid(path, "неизвестное местоположение");
         // An older repeat can still reference a location removed after it left the index.
-        return task.edit(task.title(), task.details(), task.motivation(), task.due(), task.indexOnClose(), Task.ANYWHERE,
+        return task.edit(task.title(), task.details(), task.motivation(), task.due(), task.indexOnClose(), Task.NO_LOCATION,
                 task.comments(), task.links());
     }
 
@@ -401,7 +403,7 @@ final class VaultData {
             String path = Paths.TRIGGERS + "/" + child.getKey();
             UUID id = noteId(path, child);
             Trigger trigger = file(store, path, text -> Markdown.trigger(id, text));
-            if (!locations.contains(trigger.location())) throw invalid(path, "неизвестное местоположение");
+            if (!knowsLocation(trigger.location())) throw invalid(path, "неизвестное местоположение");
             triggers.put(id, trigger);
         }
     }

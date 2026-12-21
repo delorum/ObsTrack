@@ -35,10 +35,7 @@ public final class Settings {
         Ui.icon(places, Ui.icon(context, R.drawable.ic_save, "Сохранить местоположения", () -> {
             List<String> names = values.text().lines().map(String::strip).filter(s -> !s.isEmpty()).collect(toList());
             Dialogs.dismissKeyboard(values.input());
-            // The default stays available for task creation and removed locations.
-            var result = new java.util.ArrayList<>(names);
-            if (!result.contains(ru.obstrack.core.Task.ANYWHERE)) result.add(0, ru.obstrack.core.Task.ANYWHERE);
-            locations.accept(result);
+            locations.accept(names);
         }));
         Form.add(form.body, places);
         Form.add(form.body, values.layout());

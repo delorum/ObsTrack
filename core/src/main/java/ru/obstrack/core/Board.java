@@ -86,7 +86,7 @@ public final class Board {
 
     public List<Card> closed(LocalDate date) {
         return results.getOrDefault(date, List.of()).stream().map(entry -> new Card(entry.id(), entry.title(),
-                entry.status(), entry.due(), locations.contains(entry.location()) ? entry.location() : Task.ANYWHERE,
+                entry.status(), entry.due(), locations.contains(entry.location()) ? entry.location() : Task.NO_LOCATION,
                 false, tasks.get(entry.id()))).collect(toList());
     }
 

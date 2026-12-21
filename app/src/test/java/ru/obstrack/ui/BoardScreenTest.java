@@ -21,7 +21,7 @@ public final class BoardScreenTest {
     }
 
     @Test public void showsLocationAndDueDateForClosedTasks() {
-        var task = new Card(UUID.randomUUID(), "Дело", Task.Status.DONE, DUE, Task.ANYWHERE, false, null);
+        var task = new Card(UUID.randomUUID(), "Дело", Task.Status.DONE, DUE, Task.NO_LOCATION, false, null);
         assertEquals(List.of("Любое", "Сделать до: 2026-12-27", "Сделано"), BoardScreen.taskHints(task, -1));
     }
 }

@@ -64,7 +64,7 @@ public final class TaskEditor {
         comments = new ArrayList<>(task == null ? List.of() : task.comments());
         if (task != null) task.links().forEach((type, ids) -> links.put(type, new ArrayList<>(ids)));
         status = task == null ? Task.Status.OPEN : task.status();
-        location = task == null ? Task.ANYWHERE : task.location();
+        location = task == null ? Task.NO_LOCATION : task.location();
         due = task == null ? null : task.due();
         indexOnClose = task == null || task.indexOnClose();
         closedOn = task == null ? null : task.closedOn();
@@ -88,10 +88,10 @@ public final class TaskEditor {
             }));
             Ui.add(selectors, statusButton, 0, Ui.WRAP, 1);
         }
-        var placeButton = Ui.action(context, location, () -> {});
-        placeButton.setOnClickListener(v -> Form.select(context, board.locations, location, value -> {
+        var placeButton = Ui.action(context, Task.locationLabel(location), () -> {});
+        placeButton.setOnClickListener(v -> Form.selectLocation(context, board.locations, location, value -> {
             location = value;
-            placeButton.setText(value);
+            placeButton.setText(Task.locationLabel(value));
         }));
         Ui.add(selectors, placeButton, 0, Ui.WRAP, 1);
         Form.add(form.body, selectors);

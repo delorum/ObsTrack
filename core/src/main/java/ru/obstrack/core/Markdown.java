@@ -45,7 +45,7 @@ final class Markdown {
         put(meta, "closed_on", task.closedOn());
         put(meta, "due", task.due());
         meta.put("index_on_close", task.indexOnClose());
-        meta.put("location", task.location());
+        if (!task.location().isEmpty()) meta.put("location", task.location());
         put(meta, "trigger", task.trigger());
         for (var relation : Task.Relation.values()) {
             if (!task.linked(relation).isEmpty())
@@ -106,13 +106,13 @@ final class Markdown {
                 Task.Status.stored(doc.required("status")), OffsetDateTime.parse(doc.required("created")),
                 OffsetDateTime.parse(doc.required("status_changed")), doc.optional("closed_on", LocalDate::parse),
                 doc.optional("due", LocalDate::parse), !Boolean.FALSE.equals(doc.optional("index_on_close", Boolean::valueOf)),
-                doc.required("location"), doc.optional("trigger", UUID::fromString), entries, links);
+                doc.optional("location", String::toString), doc.optional("trigger", UUID::fromString), entries, links);
     }
 
     static String trigger(Trigger trigger) {
         var meta = new LinkedHashMap<String, Object>();
         meta.put("title", trigger.title());
-        meta.put("location", trigger.location());
+        if (!trigger.location().isEmpty()) meta.put("location", trigger.location());
         meta.put("mode", trigger.mode().name());
         meta.put("unit", trigger.unit().name());
         meta.put("interval", trigger.interval());
@@ -136,7 +136,7 @@ final class Markdown {
             details = content(doc.body.substring(DETAILS.length() + 1, boundary + 1));
             motivation = content(doc.body.substring(boundary + MOTIVATION.length() + 2));
         }
-        return new Trigger(id, doc.required("title"), doc.required("location"),
+        return new Trigger(id, doc.required("title"), doc.optional("location", String::toString),
                 Trigger.Mode.valueOf(doc.required("mode")), Trigger.Unit.valueOf(doc.required("unit")),
                 Integer.parseInt(doc.required("interval")), LocalDate.parse(doc.required("start")),
                 doc.optional("deadline_days", Integer::parseInt),
@@ -180,7 +180,10 @@ final class Markdown {
         return out.toString();
     }
 
-    static List<String> locations(String input) { return list(input, "Местоположения"); }
+    static List<String> locations(String input) {
+        return list(input, "Местоположения").stream()
+                .filter(value -> !value.equals(Task.NO_LOCATION_LABEL)).toList();
+    }
 
     static List<String> list(String input, String heading) {
         var lines = input.lines().filter(line -> !line.isBlank()).collect(toList());

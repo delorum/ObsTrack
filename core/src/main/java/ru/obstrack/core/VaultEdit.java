@@ -105,16 +105,16 @@ final class VaultEdit {
     void locations(List<String> values, OffsetDateTime now) throws IOException {
         locations = List.copyOf(values);
         for (var entry : data.openIndex.values())
-            if (!locations.contains(entry.location())) data.loadTask(entry.id());
+            if (!entry.location().isEmpty() && !locations.contains(entry.location())) data.loadTask(entry.id());
         for (var entry : data.closedIndex.values())
-            if (!locations.contains(entry.location())) data.loadTask(entry.id());
+            if (!entry.location().isEmpty() && !locations.contains(entry.location())) data.loadTask(entry.id());
         for (Task task : data.tasks.values())
-            if (!locations.contains(task.location()))
+            if (!task.location().isEmpty() && !locations.contains(task.location()))
                 put(task.edit(task.title(), task.details(), task.motivation(), task.due(), task.indexOnClose(),
-                        Task.ANYWHERE, task.comments(), task.links()), now);
+                        Task.NO_LOCATION, task.comments(), task.links()), now);
         for (Trigger trigger : data.triggers.values())
-            if (!locations.contains(trigger.location()))
-                trigger(trigger.id(), new Trigger(trigger.id(), trigger.title(), Task.ANYWHERE, trigger.mode(),
+            if (!trigger.location().isEmpty() && !locations.contains(trigger.location()))
+                trigger(trigger.id(), new Trigger(trigger.id(), trigger.title(), Task.NO_LOCATION, trigger.mode(),
                         trigger.unit(), trigger.interval(), trigger.start(), trigger.deadlineDays(),
                         trigger.details(), trigger.motivation()));
     }

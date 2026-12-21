@@ -144,7 +144,7 @@ public final class TrackRepositoryTest {
         var index = ClosedIndex.read(vault.read(Paths.CLOSED));
         var stale = index.get(cancelled.id());
         index.put(cancelled.id(), new ClosedIndex.Entry(cancelled.id(), "Устаревший заголовок", Task.Status.DONE,
-                TODAY, null, due, Task.ANYWHERE, stale.changed()));
+                TODAY, null, due, Task.NO_LOCATION, stale.changed()));
         index.remove(solved.id());
         vault.write(Paths.CLOSED, ClosedIndex.write(index));
         vault.delete(Paths.task(solved));
@@ -245,7 +245,7 @@ public final class TrackRepositoryTest {
     }
 
     @Test public void refreshDoesNotCancelTaskWhoseDeadlineChangedExternally() throws Exception {
-        Task expired = create("Срок переносится", Task.ANYWHERE, TODAY.minusDays(1));
+        Task expired = create("Срок переносится", Task.NO_LOCATION, TODAY.minusDays(1));
         Task other = create("Без срока");
         String path = Paths.task(expired);
         vault.write(path, vault.read(path).replace(expired.due().toString(), TODAY.plusDays(2).toString()));
@@ -260,9 +260,9 @@ public final class TrackRepositoryTest {
     }
 
     @Test public void refreshCanCommitExpirationsInBatchesAndResumeFromIndex() throws Exception {
-        Task one = create("Истёк первый", Task.ANYWHERE, TODAY.minusDays(1));
-        Task two = create("Истёк второй", Task.ANYWHERE, TODAY.minusDays(1));
-        Task keep = create("Ещё есть время", Task.ANYWHERE, TODAY);
+        Task one = create("Истёк первый", Task.NO_LOCATION, TODAY.minusDays(1));
+        Task two = create("Истёк второй", Task.NO_LOCATION, TODAY.minusDays(1));
+        Task keep = create("Ещё есть время", Task.NO_LOCATION, TODAY);
         reopen();
         assertEquals(2, repo.pendingExpirations(TODAY));
         vault.readFiles.clear();
@@ -305,7 +305,7 @@ public final class TrackRepositoryTest {
     @Test public void closingImmediatelyCreatesNextTaskAndPlanFromRecordedCompletionDate() throws Exception {
         LocalDate firstDate = TODAY.withDayOfMonth(6);
         LocalDate nextDate = TODAY.withDayOfMonth(31);
-        var trigger = new Trigger(UUID.randomUUID(), "Постричься", Task.ANYWHERE, Trigger.Mode.AFTER_DONE,
+        var trigger = new Trigger(UUID.randomUUID(), "Постричься", Task.NO_LOCATION, Trigger.Mode.AFTER_DONE,
                 Trigger.Unit.DAYS, 25, firstDate, null);
         repo.saveTrigger(trigger, NOW);
         Task first = byTrigger(trigger.id()).get(0);
@@ -334,7 +334,7 @@ public final class TrackRepositoryTest {
     }
 
     @Test public void earlyCompletionAndCancellationContinueFromTheirCorrespondingDates() throws Exception {
-        var trigger = new Trigger(UUID.randomUUID(), "Досрочный повтор", Task.ANYWHERE, Trigger.Mode.AFTER_DONE,
+        var trigger = new Trigger(UUID.randomUUID(), "Досрочный повтор", Task.NO_LOCATION, Trigger.Mode.AFTER_DONE,
                 Trigger.Unit.DAYS, 7, TODAY.plusDays(20), null);
         repo.saveTrigger(trigger, NOW);
         var first = byTrigger(trigger.id()).get(0);
@@ -353,7 +353,7 @@ public final class TrackRepositoryTest {
     @Test public void repeatIndexRetainsFivePerTriggerWithoutChangingTheirOriginalHistory() throws Exception {
         var trigger = new Trigger(UUID.randomUUID(), "Регулярная", "Дача", Trigger.Mode.CALENDAR,
                 Trigger.Unit.DAYS, 1, TODAY, null);
-        var other = new Trigger(UUID.randomUUID(), trigger.title(), Task.ANYWHERE, Trigger.Mode.CALENDAR,
+        var other = new Trigger(UUID.randomUUID(), trigger.title(), Task.NO_LOCATION, Trigger.Mode.CALENDAR,
                 Trigger.Unit.DAYS, 1, TODAY, null);
         var oneOff = create(trigger.title());
         repo.saveTrigger(trigger, NOW.minusDays(1));
@@ -446,7 +446,7 @@ public final class TrackRepositoryTest {
         var oldIndex = new java.util.LinkedHashMap<UUID, ClosedIndex.Entry>();
         for (int day = 0; day < 7; day++) {
             var time = NOW.plusDays(day);
-            var task = Task.create(UUID.randomUUID(), "Старый повтор", Task.ANYWHERE, time, null, trigger);
+            var task = Task.create(UUID.randomUUID(), "Старый повтор", Task.NO_LOCATION, time, null, trigger);
             repo.save(null, task, null, time);
             repo.status(task.id(), Task.Status.DONE, time.toLocalDate(), time);
             oldIndex.put(task.id(), ClosedIndex.Entry.from(repo.task(task.id())));
@@ -472,7 +472,7 @@ public final class TrackRepositoryTest {
     }
 
     @Test public void expiredRepeatUsesCancellationDateForTheNextPlan() throws Exception {
-        var trigger = new Trigger(UUID.randomUUID(), "Срок повторения", Task.ANYWHERE, Trigger.Mode.AFTER_DONE,
+        var trigger = new Trigger(UUID.randomUUID(), "Срок повторения", Task.NO_LOCATION, Trigger.Mode.AFTER_DONE,
                 Trigger.Unit.DAYS, 7, TODAY, 0);
         repo.saveTrigger(trigger, NOW);
         var cancelled = NOW.plusDays(8);
@@ -485,7 +485,7 @@ public final class TrackRepositoryTest {
 
     @Test public void firstOccurrenceCanLandOnTodayInBothModes() throws Exception {
         for (var mode : Trigger.Mode.values()) {
-            var trigger = new Trigger(UUID.randomUUID(), "Сегодня " + mode, Task.ANYWHERE, mode,
+            var trigger = new Trigger(UUID.randomUUID(), "Сегодня " + mode, Task.NO_LOCATION, mode,
                     Trigger.Unit.DAYS, 7, TODAY.minusDays(21), 0);
             repo.saveTrigger(trigger, NOW);
             var first = repo.task(trigger.occurrence(TODAY));
@@ -498,7 +498,7 @@ public final class TrackRepositoryTest {
     }
 
     @Test public void delayedClosureCanScheduleNextOccurrenceForToday() throws Exception {
-        var trigger = new Trigger(UUID.randomUUID(), "Еженедельно", Task.ANYWHERE, Trigger.Mode.AFTER_DONE,
+        var trigger = new Trigger(UUID.randomUUID(), "Еженедельно", Task.NO_LOCATION, Trigger.Mode.AFTER_DONE,
                 Trigger.Unit.WEEKS, 1, TODAY.minusWeeks(2), null);
         repo.saveTrigger(trigger, NOW.minusWeeks(2));
         repo.status(trigger.occurrence(trigger.start()), Task.Status.DONE, TODAY.minusWeeks(1), NOW);
@@ -509,7 +509,7 @@ public final class TrackRepositoryTest {
         String oldState = Paths.ROOT + "/Состояние триггеров.md";
         vault.write(oldState, "Произвольное содержимое старого файла");
         for (var mode : Trigger.Mode.values()) {
-            var trigger = new Trigger(UUID.randomUUID(), "Будущий повтор " + mode, Task.ANYWHERE, mode,
+            var trigger = new Trigger(UUID.randomUUID(), "Будущий повтор " + mode, Task.NO_LOCATION, mode,
                     Trigger.Unit.DAYS, 7, TODAY.minusDays(31), 0);
             repo.saveTrigger(trigger, NOW);
             var expected = TODAY.plusDays(4);
@@ -524,7 +524,7 @@ public final class TrackRepositoryTest {
     }
 
     @Test public void historyKeepsTenCreatedTasksAndEditsOnlyRowsStillPresent() throws Exception {
-        var trigger = new Trigger(UUID.randomUUID(), "Длинная история", Task.ANYWHERE, Trigger.Mode.AFTER_DONE,
+        var trigger = new Trigger(UUID.randomUUID(), "Длинная история", Task.NO_LOCATION, Trigger.Mode.AFTER_DONE,
                 Trigger.Unit.DAYS, 1, TODAY, null);
         repo.saveTrigger(trigger, NOW);
         var created = new java.util.ArrayList<Task>();
@@ -569,8 +569,8 @@ public final class TrackRepositoryTest {
     }
 
     @Test public void cancellationCreatesItsFutureOccurrenceInTheSameExpirationBatch() throws Exception {
-        create("Другая просроченная", Task.ANYWHERE, TODAY);
-        var trigger = new Trigger(UUID.randomUUID(), "Отмена в пакете", Task.ANYWHERE, Trigger.Mode.AFTER_DONE,
+        create("Другая просроченная", Task.NO_LOCATION, TODAY);
+        var trigger = new Trigger(UUID.randomUUID(), "Отмена в пакете", Task.NO_LOCATION, Trigger.Mode.AFTER_DONE,
                 Trigger.Unit.DAYS, 7, TODAY, 0);
         repo.saveTrigger(trigger, NOW);
         var first = byTrigger(trigger.id()).get(0);
@@ -586,9 +586,9 @@ public final class TrackRepositoryTest {
     }
 
     @Test public void nonemptyHistoryIsNotARequestToCreateAFirstOccurrence() throws Exception {
-        var trigger = new Trigger(UUID.randomUUID(), "Есть история", Task.ANYWHERE, Trigger.Mode.AFTER_DONE,
+        var trigger = new Trigger(UUID.randomUUID(), "Есть история", Task.NO_LOCATION, Trigger.Mode.AFTER_DONE,
                 Trigger.Unit.DAYS, 7, TODAY, null);
-        var task = Task.create(UUID.randomUUID(), trigger.title(), Task.ANYWHERE, NOW, null, trigger.id())
+        var task = Task.create(UUID.randomUUID(), trigger.title(), Task.NO_LOCATION, NOW, null, trigger.id())
                 .changeStatus(Task.Status.DONE, TODAY, NOW);
         vault.write(Paths.trigger(trigger.id()), Markdown.trigger(trigger));
         vault.write(Paths.triggerHistory(trigger.id()), TriggerHistory.write(List.of(TriggerHistory.Entry.from(task))));
@@ -598,14 +598,14 @@ public final class TrackRepositoryTest {
     }
 
     @Test public void calendarRepeatSkipsAnUnindexedOccurrenceAndIndexWritesRecover() throws Exception {
-        var trigger = new Trigger(UUID.randomUUID(), "Проверка индекса", Task.ANYWHERE, Trigger.Mode.CALENDAR,
+        var trigger = new Trigger(UUID.randomUUID(), "Проверка индекса", Task.NO_LOCATION, Trigger.Mode.CALENDAR,
                 Trigger.Unit.DAYS, 1, TODAY, null);
         var firstId = trigger.occurrence(TODAY);
         for (int day = 0; day < 6; day++) {
             // Complete these early, so the calendar still starts at the oldest occurrence.
             var time = NOW.plusMinutes(day);
             var id = trigger.occurrence(TODAY.plusDays(day));
-            var task = Task.create(id, trigger.title(), Task.ANYWHERE, time, null, trigger.id());
+            var task = Task.create(id, trigger.title(), Task.NO_LOCATION, time, null, trigger.id());
             repo.save(null, task, null, time);
             if (day == 5) vault.failing = Paths.CLOSED;
             if (day < 5) repo.status(id, Task.Status.DONE, TODAY, time);
@@ -638,16 +638,16 @@ public final class TrackRepositoryTest {
         }
         assertFalse(ClosedIndex.read(vault.read(Paths.CLOSED)).containsKey(firstId));
         reopen();
-        repo.locations(List.of(Task.ANYWHERE));
-        assertEquals(Task.ANYWHERE, repo.task(firstId).location());
+        repo.locations(List.of());
+        assertEquals(Task.NO_LOCATION, repo.task(firstId).location());
         repo.synchronize(TODAY.plusDays(6));
         var id = firstId;
-        assertEquals(Task.ANYWHERE, Markdown.task(id, vault.read(Paths.task(id))).location());
+        assertEquals(Task.NO_LOCATION, Markdown.task(id, vault.read(Paths.task(id))).location());
         assertFalse(ClosedIndex.read(vault.read(Paths.CLOSED)).containsKey(id));
     }
 
     @Test public void refreshCreatesMissingLegacyTriggerInTheNextFutureSlot() throws Exception {
-        var trigger = new Trigger(UUID.randomUUID(), "Пропущенный старт", Task.ANYWHERE, Trigger.Mode.AFTER_DONE,
+        var trigger = new Trigger(UUID.randomUUID(), "Пропущенный старт", Task.NO_LOCATION, Trigger.Mode.AFTER_DONE,
                 Trigger.Unit.DAYS, 7, TODAY.minusDays(3), 4);
         vault.write(Paths.trigger(trigger.id()), Markdown.trigger(trigger));
         reopen();
@@ -660,7 +660,7 @@ public final class TrackRepositoryTest {
     }
 
     @Test public void succeedingOccurrenceAndPlanRecoverTogetherAfterFailedWrite() throws Exception {
-        var trigger = new Trigger(UUID.randomUUID(), "Проверка восстановления", Task.ANYWHERE, Trigger.Mode.AFTER_DONE,
+        var trigger = new Trigger(UUID.randomUUID(), "Проверка восстановления", Task.NO_LOCATION, Trigger.Mode.AFTER_DONE,
                 Trigger.Unit.DAYS, 5, TODAY.plusDays(2), null);
         repo.saveTrigger(trigger, NOW);
         var first = byTrigger(trigger.id()).get(0);
@@ -685,7 +685,7 @@ public final class TrackRepositoryTest {
         repo.saveTrigger(trigger, NOW);
         reopen();
         assertEquals(trigger, board().triggers.get(0));
-        repo.locations(List.of(Task.ANYWHERE));
+        repo.locations(List.of());
         assertEquals(trigger.details(), board().triggers.get(0).details());
         assertEquals(trigger.motivation(), board().triggers.get(0).motivation());
 
@@ -694,7 +694,7 @@ public final class TrackRepositoryTest {
         assertEquals(trigger.details(), first.details());
         assertEquals(trigger.motivation(), first.motivation());
 
-        repo.saveTrigger(new Trigger(id, trigger.title(), Task.ANYWHERE, trigger.mode(), trigger.unit(),
+        repo.saveTrigger(new Trigger(id, trigger.title(), Task.NO_LOCATION, trigger.mode(), trigger.unit(),
                 trigger.interval(), trigger.start(), null, "Другие детали", ""), NOW);
         repo.status(first.id(), Task.Status.DONE, TODAY, NOW);
         reopen();
@@ -711,7 +711,7 @@ public final class TrackRepositoryTest {
         String path = Paths.task(item);
         vault.write(path, vault.read(path).replace("title:", "after: \"2099-12-31\"\ntitle:"));
         vault.write(Paths.BACKLOG, vault.read(Paths.BACKLOG).replace("\"title\":", "\"after\":\"2099-12-31\",\"title\":"));
-        var trigger = new Trigger(UUID.randomUUID(), "Старые настройки", Task.ANYWHERE, Trigger.Mode.CALENDAR,
+        var trigger = new Trigger(UUID.randomUUID(), "Старые настройки", Task.NO_LOCATION, Trigger.Mode.CALENDAR,
                 Trigger.Unit.DAYS, 1, TODAY, null);
         String triggerPath = Paths.trigger(trigger.id());
         vault.write(triggerPath, Markdown.trigger(trigger).replace("title:", "after_days: \"90\"\ntitle:"));
@@ -913,7 +913,7 @@ public final class TrackRepositoryTest {
     @Test public void rescheduleMovesOnlyTheSelectedPlanAndHonorsDeadline() throws Exception {
         LocalDate target = TODAY.plusDays(2);
         LocalDate other = TODAY.plusDays(1);
-        Task task = create("Перенос", Task.ANYWHERE, target);
+        Task task = create("Перенос", Task.NO_LOCATION, target);
         repo.schedule(task.id(), TODAY, true, NOW);
         repo.schedule(task.id(), other, true, NOW);
 
@@ -956,7 +956,7 @@ public final class TrackRepositoryTest {
 
     @Test public void schedulingCannotPassDeadlineButAllowsDeadlineDay() throws Exception {
         LocalDate due = TODAY.plusDays(2);
-        Task task = create("Задача со сроком", Task.ANYWHERE, due);
+        Task task = create("Задача со сроком", Task.NO_LOCATION, due);
         assertThrows(IOException.class, () -> repo.schedule(task.id(), due.plusDays(1), true, NOW));
         repo.schedule(task.id(), due, true, NOW);
         assertEquals(List.of(task.id()), ids(board().planned(due)));
@@ -967,7 +967,7 @@ public final class TrackRepositoryTest {
         assertThrows(IOException.class, () -> repo.save(planned, changed, due, due, NOW));
         assertEquals(due, repo.task(task.id()).due());
 
-        Task expired = create("Просроченная", Task.ANYWHERE, TODAY.minusDays(1));
+        Task expired = create("Просроченная", Task.NO_LOCATION, TODAY.minusDays(1));
         assertThrows(IOException.class, () -> repo.schedule(expired.id(), TODAY, true, NOW));
         assertTrue(board().planned(TODAY).isEmpty());
     }
@@ -1139,7 +1139,7 @@ public final class TrackRepositoryTest {
                 "Дата плана изменена\nБыло:\n" + TODAY + "\nСтало:\n—",
                 "Связи «Зависит от» изменены\nБыло:\n—\nСтало:\n• Вторая задача",
                 "Добавление в поиск после закрытия\nБыло:\nДа\nСтало:\nНет",
-                "Местоположение изменено\nБыло:\nЛюбое\nСтало:\nДача",
+                "Местоположение изменено\nБыло:\n—\nСтало:\nДача",
                 "Срок «Сделать до» изменён\nБыло:\n—\nСтало:\n" + due,
                 "Дата плана изменена\nБыло:\n—\nСтало:\n" + TODAY,
                 "Задача создана"), history);
@@ -1147,14 +1147,14 @@ public final class TrackRepositoryTest {
         assertEquals("Связи «Блокирует» изменены\nБыло:\n—\nСтало:\n• Первая задача", backlink.text());
         assertEquals(editedAt, backlink.date());
 
-        repo.locations(List.of(Task.ANYWHERE));
-        assertEquals("Местоположение изменено\nБыло:\nДача\nСтало:\nЛюбое",
+        repo.locations(List.of());
+        assertEquals("Местоположение изменено\nБыло:\nДача\nСтало:\n—",
                 repo.task(task.id()).comments().get(0).text());
     }
 
     @Test public void savesDatedHistoryAndRepairsAliasesOnlyForTheOpenedDay() throws Exception {
         LocalDate tomorrow = TODAY.plusDays(1);
-        Task draft = Task.create(UUID.randomUUID(), "Первый заголовок", Task.ANYWHERE, NOW, null, null);
+        Task draft = Task.create(UUID.randomUUID(), "Первый заголовок", Task.NO_LOCATION, NOW, null, null);
         repo.save(null, draft, TODAY, NOW);
         repo.schedule(draft.id(), tomorrow, true, NOW.plusMinutes(1));
         repo.schedule(draft.id(), tomorrow, true, NOW.plusMinutes(2));
@@ -1235,8 +1235,8 @@ public final class TrackRepositoryTest {
     }
 
     @Test public void calendarSplitsPlansUsingTheSameTodayAsTheList() throws Exception {
-        var soon = create("Скоро", Task.ANYWHERE, TODAY.plusDays(7));
-        var later = create("Через восемь дней", Task.ANYWHERE, TODAY.plusDays(8));
+        var soon = create("Скоро", Task.NO_LOCATION, TODAY.plusDays(7));
+        var later = create("Через восемь дней", Task.NO_LOCATION, TODAY.plusDays(8));
         var day = TODAY.plusDays(3);
         repo.schedule(soon.id(), day, true, NOW);
         repo.schedule(later.id(), day, true, NOW);
@@ -1251,7 +1251,7 @@ public final class TrackRepositoryTest {
 
     @Test public void calendarTodayIncludesOpenPlansAndBothClosedCounts() throws Exception {
         Task planned = create("В плане");
-        Task urgent = create("Сегодня срок", Task.ANYWHERE, TODAY);
+        Task urgent = create("Сегодня срок", Task.NO_LOCATION, TODAY);
         repo.schedule(urgent.id(), TODAY, true, NOW);
         Task solved = create("Сегодня решена");
         Task cancelled = create("Сегодня отменена");
@@ -1380,7 +1380,7 @@ public final class TrackRepositoryTest {
     }
 
     @Test public void expiresAfterDeadlineAndProducesOnlyOneOpenTaskPerTrigger() throws Exception {
-        var meter = new Trigger(UUID.randomUUID(), "Календарная задача", Task.ANYWHERE, Trigger.Mode.CALENDAR,
+        var meter = new Trigger(UUID.randomUUID(), "Календарная задача", Task.NO_LOCATION, Trigger.Mode.CALENDAR,
                 Trigger.Unit.MONTHS, 1, TODAY.withDayOfMonth(15), 4);
         repo.saveTrigger(meter, NOW);
         reopen();
@@ -1406,7 +1406,7 @@ public final class TrackRepositoryTest {
 
     @Test public void calendarWeeksKeepTheirWeekdayAcrossMonthsAndSurviveReload() throws Exception {
         LocalDate start = LocalDate.of(2026, 12, 25);
-        var trigger = new Trigger(UUID.randomUUID(), "Раз в две недели", Task.ANYWHERE, Trigger.Mode.CALENDAR,
+        var trigger = new Trigger(UUID.randomUUID(), "Раз в две недели", Task.NO_LOCATION, Trigger.Mode.CALENDAR,
                 Trigger.Unit.WEEKS, 2, start, null);
         repo.saveTrigger(trigger, NOW);
         reopen();
@@ -1420,7 +1420,7 @@ public final class TrackRepositoryTest {
 
     @Test public void earlyCalendarCompletionKeepsEndOfMonthSchedule() throws Exception {
         var firstDate = LocalDate.of(2027, 1, 31);
-        var trigger = new Trigger(UUID.randomUUID(), "Последний день месяца", Task.ANYWHERE,
+        var trigger = new Trigger(UUID.randomUUID(), "Последний день месяца", Task.NO_LOCATION,
                 Trigger.Mode.CALENDAR, Trigger.Unit.MONTHS, 1, firstDate, null);
         repo.saveTrigger(trigger, NOW);
         var first = byTrigger(trigger.id()).get(0);
@@ -1434,7 +1434,7 @@ public final class TrackRepositoryTest {
     }
 
     @Test public void weeksAfterDoneCountFromCompletionDate() throws Exception {
-        var trigger = new Trigger(UUID.randomUUID(), "Неделя после выполнения", Task.ANYWHERE,
+        var trigger = new Trigger(UUID.randomUUID(), "Неделя после выполнения", Task.NO_LOCATION,
                 Trigger.Mode.AFTER_DONE, Trigger.Unit.WEEKS, 1, TODAY, null);
         LocalDate completed = TODAY.plusDays(2);
         assertEquals(completed.plusWeeks(1), trigger.nextSlot(completed, completed, id -> false));
@@ -1481,6 +1481,35 @@ public final class TrackRepositoryTest {
         assertEquals("Внешнее изменение", vault.read(Paths.results(TODAY)));
     }
 
+    @Test public void legacyAnywhereIsAnUnsetLocationOutsideTheFilterList() throws Exception {
+        var unset = create("Без места");
+        var work = create("Рабочая", "Работа", null);
+        var trigger = new Trigger(UUID.randomUUID(), "Повтор без места", Task.NO_LOCATION, Trigger.Mode.CALENDAR,
+                Trigger.Unit.DAYS, 1, TODAY.plusDays(1), null);
+        repo.saveTrigger(trigger, NOW);
+        vault.write(Paths.LOCATIONS, "# Местоположения\n\n- Любое\n- Работа\n");
+        var oldField = "location: \"Любое\"\n";
+        var taskPath = Paths.task(unset);
+        var triggerPath = Paths.trigger(trigger.id());
+        assertFalse(vault.read(taskPath).contains("location:"));
+        assertFalse(vault.read(triggerPath).contains("location:"));
+        vault.write(taskPath, vault.read(taskPath).replaceFirst("---\n", "---\n" + oldField));
+        vault.write(triggerPath, vault.read(triggerPath).replaceFirst("---\n", "---\n" + oldField));
+
+        reopen();
+        assertEquals(List.of("Работа"), board().locations);
+        assertEquals(Task.NO_LOCATION, repo.task(unset.id()).location());
+        assertEquals(Task.NO_LOCATION, board().triggers.get(0).location());
+        assertEquals(Set.of(unset.id(), work.id()), Set.copyOf(ids(board().searchBacklog("", Set.of(), false))));
+        assertEquals(List.of(work.id()), ids(board().searchBacklog("", Set.of("Работа"), false)));
+        assertThrows(IOException.class, () -> repo.locations(List.of("Любое")));
+        repo.locations(List.of());
+        reopen();
+        assertTrue(board().locations.isEmpty());
+        assertEquals(Task.NO_LOCATION, repo.task(work.id()).location());
+        assertFalse(vault.read(Paths.task(work)).contains("location:"));
+    }
+
     @Test public void reorderWritesOnlyIndexAndRemovedLocationFallsBackToAnywhere() throws Exception {
         Task first = create("Первый", "Дача", null);
         var trigger = new Trigger(UUID.randomUUID(), "Тест местоположения", "Дача", Trigger.Mode.CALENDAR,
@@ -1490,10 +1519,10 @@ public final class TrackRepositoryTest {
         vault.written.clear();
         repo.move(first.id(), null, null);
         assertEquals(List.of(Paths.BACKLOG), vault.written);
-        repo.locations(List.of("Любое", "Работа"));
+        repo.locations(List.of("Работа"));
         reopen();
-        assertEquals("Любое", repo.task(first.id()).location());
-        assertEquals(Task.ANYWHERE, board().triggers.get(0).location());
+        assertEquals(Task.NO_LOCATION, repo.task(first.id()).location());
+        assertEquals(Task.NO_LOCATION, board().triggers.get(0).location());
     }
 
     private void reopen() throws Exception {

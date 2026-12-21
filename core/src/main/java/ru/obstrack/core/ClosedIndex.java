@@ -77,7 +77,7 @@ final class ClosedIndex {
             if (entry.trigger() != null) metadata.addProperty("trigger", entry.trigger().toString());
             if (entry.changed() != null) metadata.addProperty("status_changed", entry.changed().toString());
             if (entry.due() != null) metadata.addProperty("due", entry.due().toString());
-            if (!entry.location().equals(Task.ANYWHERE)) metadata.addProperty("location", entry.location());
+            if (!entry.location().equals(Task.NO_LOCATION)) metadata.addProperty("location", entry.location());
             out.append("- ").append(Markdown.wiki(entry.id(), entry.title())).append(METADATA)
                     .append(JSON.toJson(metadata)).append(" -->\n");
         }
@@ -99,7 +99,7 @@ final class ClosedIndex {
             LocalDate date = LocalDate.parse(fields.get("closed_on").getAsString());
             UUID trigger = fields.has("trigger") ? UUID.fromString(fields.get("trigger").getAsString()) : null;
             LocalDate due = fields.has("due") ? LocalDate.parse(fields.get("due").getAsString()) : null;
-            String location = fields.has("location") ? fields.get("location").getAsString() : Task.ANYWHERE;
+            String location = fields.has("location") ? Task.normalizeLocation(fields.get("location").getAsString()) : Task.NO_LOCATION;
             var changed = fields.has("status_changed")
                     ? OffsetDateTime.parse(fields.get("status_changed").getAsString()) : null;
             if (status == Task.Status.OPEN || !wiki.equals(Markdown.wiki(id, title))

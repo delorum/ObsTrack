@@ -330,7 +330,7 @@ public final class BoardScreen implements BoardRows.Actions {
     static List<String> taskHints(Card task, long daysLeft) {
         var hints = new ArrayList<String>();
         boolean open = task.status() == Task.Status.OPEN;
-        if (task.due() != null || !task.location().equals(Task.ANYWHERE)) hints.add(task.location());
+        if (task.due() != null || !task.location().isEmpty()) hints.add(Task.locationLabel(task.location()));
         if (task.due() != null) {
             if (open) {
                 hints.add(daysLeft == 0 ? "Срок сегодня" : daysLeft < 0 ? "Срок истёк" : "До срока: " + daysLeft + " дн.");

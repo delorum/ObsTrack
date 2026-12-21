@@ -32,6 +32,7 @@ public record Trigger(UUID id, String title, String location, Mode mode, Unit un
 
     public Trigger {
         title = title.strip();
+        location = Task.normalizeLocation(location);
         if (title.isBlank() || title.contains("\n") || title.contains("\r"))
             throw new IllegalArgumentException("Введите название триггера в одну строку");
         if (interval < 1 || (deadlineDays != null && deadlineDays < 0))

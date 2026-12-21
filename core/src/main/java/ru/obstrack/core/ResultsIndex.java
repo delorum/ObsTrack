@@ -49,7 +49,7 @@ final class ResultsIndex {
                         .getAsJsonObject();
                 var status = Task.Status.stored(fields.get("status").getAsString());
                 var due = fields.has("due") ? LocalDate.parse(fields.get("due").getAsString()) : null;
-                String location = fields.has("location") ? fields.get("location").getAsString() : Task.ANYWHERE;
+                String location = fields.has("location") ? Task.normalizeLocation(fields.get("location").getAsString()) : Task.NO_LOCATION;
                 entry = new Entry(id, wiki, fields.get("title").getAsString(), status, due, location);
             } else {
                 throw new IllegalArgumentException("Некорректная запись в итогах: " + id);
@@ -67,7 +67,7 @@ final class ResultsIndex {
             fields.addProperty("title", entry.title());
             fields.addProperty("status", entry.status().name());
             if (entry.due() != null) fields.addProperty("due", entry.due().toString());
-            if (!entry.location().equals(Task.ANYWHERE)) fields.addProperty("location", entry.location());
+            if (!entry.location().equals(Task.NO_LOCATION)) fields.addProperty("location", entry.location());
             out.append("- ").append(entry.wiki()).append(RESULT).append(JSON.toJson(fields)).append(END).append('\n');
         }
         return out.toString();

@@ -88,7 +88,7 @@ public final class TrackRepository {
             if (original.deadlinePassed(today) && !Objects.equals(original.due(), updated.due()))
                 throw new IOException("Срок задачи уже истёк.");
         }
-        if (!data.locations.contains(updated.location())) throw new IOException("Местоположение больше не существует");
+        if (!data.knowsLocation(updated.location())) throw new IOException("Местоположение больше не существует");
         if (updated.status() == Task.Status.OPEN && planned != null) requirePlanningDate(planned, today, updated.due());
         boolean changePlan = updated.status() == Task.Status.OPEN && !Objects.equals(previousPlan, planned);
         if (changePlan) {
@@ -157,7 +157,7 @@ public final class TrackRepository {
     }
 
     public void saveTrigger(Trigger trigger, OffsetDateTime now) throws IOException {
-        if (!data.locations.contains(trigger.location())) throw new IOException("Местоположение больше не существует");
+        if (!data.knowsLocation(trigger.location())) throw new IOException("Местоположение больше не существует");
         var edit = new VaultEdit(data, journal);
         edit.trigger(trigger.id(), trigger);
         if (!edit.hasOpenTrigger(trigger.id(), null) && edit.history(trigger.id()).isEmpty())

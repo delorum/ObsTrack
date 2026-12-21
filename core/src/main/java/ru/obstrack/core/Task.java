@@ -14,7 +14,16 @@ public record Task(UUID id, String title, String details, String motivation, Sta
                    OffsetDateTime created, OffsetDateTime statusChanged, LocalDate closedOn,
                    LocalDate due, boolean indexOnClose, String location, UUID trigger,
                    List<Comment> comments, Map<Relation, List<UUID>> links) {
-    public static final String ANYWHERE = "Любое";
+    public static final String NO_LOCATION = "";
+    public static final String NO_LOCATION_LABEL = "Любое";
+
+    static String normalizeLocation(String value) {
+        return value == null || NO_LOCATION_LABEL.equals(value) ? NO_LOCATION : value;
+    }
+
+    public static String locationLabel(String location) {
+        return location.isEmpty() ? NO_LOCATION_LABEL : location;
+    }
 
     public enum Status {
         OPEN("Не сделано"), DONE("Сделано"), CANCELLED("Отменено");
@@ -60,7 +69,7 @@ public record Task(UUID id, String title, String details, String motivation, Sta
             throw new IllegalArgumentException("Введите заголовок в одну строку");
         if ((status == Status.OPEN) != (closedOn == null))
             throw new IllegalArgumentException("Дата закрытия не соответствует статусу");
-        if (location.isBlank()) throw new IllegalArgumentException("Выберите местоположение");
+        location = normalizeLocation(location);
         var orderedComments = new ArrayList<>(comments);
         orderedComments.sort(Comparator.comparing(Comment::date, OffsetDateTime.timeLineOrder()).reversed());
         comments = List.copyOf(orderedComments);
