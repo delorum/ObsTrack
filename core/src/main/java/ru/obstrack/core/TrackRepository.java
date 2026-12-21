@@ -97,13 +97,13 @@ public final class TrackRepository {
                 throw new IOException("План задачи изменился. Откройте её заново.");
         }
         var edit = new VaultEdit(data, journal);
-        updated = withEditHistory(original, updated, now);
+        if (original == null) updated = updated.comment(updated.created(), "Задача создана");
         if (changePlan) {
-            if (previousPlan != null) edit.schedule(updated.id(), previousPlan, false);
-            if (planned != null && edit.schedule(updated.id(), planned, true))
-                updated = plannedComment(updated, planned, now);
+            boolean removed = previousPlan != null && edit.schedule(updated.id(), previousPlan, false);
+            boolean added = planned != null && edit.schedule(updated.id(), planned, true);
+            if (removed || added) updated = plannedComment(updated, removed ? previousPlan : null, planned, now);
         }
-        edit.put(updated);
+        edit.put(updated, now);
         if (original != null && original.status() == Task.Status.OPEN && updated.status() != Task.Status.OPEN) {
             var trigger = data.triggers.get(updated.trigger());
             if (trigger != null && !edit.hasOpenTrigger(trigger.id(), null))
@@ -123,9 +123,9 @@ public final class TrackRepository {
             Task task = task(id);
             if (task.status() != Task.Status.OPEN) throw new IOException("Задача уже закрыта");
             requirePlanningDate(date, now.toLocalDate(), task.due());
-            if (edit.schedule(id, date, true)) edit.put(plannedComment(task, date, now));
-        } else {
-            edit.schedule(id, date, false);
+            if (edit.schedule(id, date, true)) edit.put(plannedComment(task, null, date, now), now);
+        } else if (edit.schedule(id, date, false)) {
+            edit.put(plannedComment(task(id), date, null, now), now);
         }
         edit.commit();
     }
@@ -152,7 +152,7 @@ public final class TrackRepository {
     public void locations(List<String> values) throws IOException {
         validateLocations(values);
         var edit = new VaultEdit(data, journal);
-        edit.locations(values);
+        edit.locations(values, OffsetDateTime.now());
         edit.commit();
     }
 
@@ -206,7 +206,7 @@ public final class TrackRepository {
                     continue;
                 }
                 var task = task(id);
-                edit.put(task.changeStatus(Task.Status.CANCELLED, today, now));
+                edit.put(task.changeStatus(Task.Status.CANCELLED, today, now), now);
                 var trigger = data.triggers.get(task.trigger());
                 if (trigger != null && !edit.hasOpenTrigger(trigger.id(), null)) {
                     addOccurrence(edit, trigger, today, now);
@@ -237,25 +237,12 @@ public final class TrackRepository {
         UUID id = trigger.occurrence(slot);
         Task task = Task.create(id, trigger.title(), trigger.location(), now, due, trigger.id(),
                 trigger.details(), trigger.motivation()).comment(now, "Задача создана");
-        edit.put(plannedComment(task, slot, now));
+        edit.put(plannedComment(task, null, slot, now), now);
         edit.schedule(id, slot, true);
     }
 
-    private static Task withEditHistory(Task original, Task updated, OffsetDateTime now) {
-        if (original == null) return updated.comment(updated.created(), "Задача создана");
-        updated = recordChange(updated, now, "Заголовок изменён", original.title(), updated.title());
-        updated = recordChange(updated, now, "Детали реализации изменены", original.details(), updated.details());
-        return recordChange(updated, now, "Мотивация изменена", original.motivation(), updated.motivation());
-    }
-
-    private static Task recordChange(Task task, OffsetDateTime now, String label, String before, String after) {
-        if (before.equals(after)) return task;
-        return task.comment(now, label + "\nБыло:\n" + (before.isBlank() ? "—" : before)
-                + "\nСтало:\n" + (after.isBlank() ? "—" : after));
-    }
-
-    private static Task plannedComment(Task task, LocalDate date, OffsetDateTime now) {
-        return task.comment(now, "Задача запланирована на " + date);
+    private static Task plannedComment(Task task, LocalDate before, LocalDate after, OffsetDateTime now) {
+        return task.recordChange(now, "Дата плана изменена", before, after);
     }
 
     private static void requirePlanningDate(LocalDate date, LocalDate today, LocalDate due) throws IOException {

@@ -295,6 +295,7 @@ public final class TrackRepositoryTest {
         assertEquals(List.of(active.id()), repo.task(linked.id()).linked(Task.Relation.RELATED));
 
         reopen();
+        updated = repo.task(active.id());
         Task renamed = updated.edit("Новое имя", updated.details(), updated.motivation(), null, true,
                 updated.location(), updated.comments(), updated.links());
         repo.save(updated, renamed, null, NOW);
@@ -557,7 +558,10 @@ public final class TrackRepositoryTest {
         var hidden = old.edit(old.title(), old.details(), old.motivation(), old.due(),
                 false, old.location(), old.comments(), old.links());
         repo.save(old, hidden, null, NOW.plusDays(14));
-        repo.save(hidden, old, null, NOW.plusDays(14));
+        hidden = repo.task(old.id());
+        var visible = hidden.edit(hidden.title(), hidden.details(), hidden.motivation(), hidden.due(),
+                true, hidden.location(), hidden.comments(), hidden.links());
+        repo.save(hidden, visible, null, NOW.plusDays(14));
         var index = ClosedIndex.read(vault.read(Paths.CLOSED));
         assertEquals(5, index.size());
         assertTrue(index.containsKey(old.id()));
@@ -839,7 +843,9 @@ public final class TrackRepositoryTest {
         reopen();
         assertEquals(List.of(), repo.task(related.id()).linked(Task.Relation.RELATED));
         assertEquals(List.of(), repo.task(child.id()).linked(Task.Relation.DUPLICATED_BY));
-        assertEquals(List.of("Заголовок изменён\nБыло:\nКорпус\nСтало:\nПереименовано"),
+        assertEquals(List.of("Связи «Дублирует» изменены\nБыло:\n• Подзадача | [вики]\nСтало:\n—",
+                        "Связи «Связанные» изменены\nБыло:\n• Другая задача\nСтало:\n—",
+                        "Заголовок изменён\nБыло:\nКорпус\nСтало:\nПереименовано"),
                 repo.task(parent.id()).comments().stream().map(Task.Comment::text).toList());
     }
 
@@ -919,7 +925,8 @@ public final class TrackRepositoryTest {
         reopen();
         assertNull(vault.read(Paths.plan(TODAY)));
         assertEquals(List.of(other, target), board().upcoming(task.id()));
-        assertEquals("Задача запланирована на " + target, repo.task(task.id()).comments().get(0).text());
+        assertEquals("Дата плана изменена\nБыло:\n" + TODAY + "\nСтало:\n" + target,
+                repo.task(task.id()).comments().get(0).text());
     }
 
     @Test public void editorUsesTheOpenedPlanAndMovesOrClearsOnlyThatDate() throws Exception {
@@ -1079,6 +1086,8 @@ public final class TrackRepositoryTest {
         var stored = repo.task(completed.id());
         var event = stored.comments().get(0);
         assertEquals(NOW, event.date());
+        assertTrue(event.text().contains("Статус изменён\nБыло:\nНе сделано\nСтало:\nСделано"));
+        assertTrue(event.text().contains("Дата закрытия изменена\nБыло:\n—\nСтало:\n" + yesterday));
         assertTrue(event.text().contains("Выполнено задним числом: " + yesterday));
         var adjusted = stored.changeStatus(Task.Status.DONE, yesterday.minusDays(1), NOW);
         repo.save(stored, adjusted, null, NOW);
@@ -1101,16 +1110,46 @@ public final class TrackRepositoryTest {
 
         reopen();
         var legacy = repo.task(active.id());
-        assertEquals(List.of("Задача запланирована на " + TODAY, "Задача создана"),
+        assertEquals(List.of("Дата плана изменена\nБыло:\n—\nСтало:\n" + TODAY, "Задача создана"),
                 legacy.comments().stream().map(Task.Comment::text).toList());
 
         var latest = legacy.comment(NOW.plusMinutes(1), "Новый комментарий");
         repo.save(legacy, latest, null, NOW.plusMinutes(1));
         String saved = vault.read(path);
-        assertTrue(saved.indexOf("Новый комментарий") < saved.indexOf("Задача запланирована"));
-        assertTrue(saved.indexOf("Задача запланирована") < saved.indexOf("Задача создана"));
+        assertTrue(saved.indexOf("Новый комментарий") < saved.indexOf("Дата плана изменена"));
+        assertTrue(saved.indexOf("Дата плана изменена") < saved.indexOf("Задача создана"));
         reopen();
         assertEquals(latest.comments(), repo.task(active.id()).comments());
+    }
+
+    @Test public void recordsSettingsPlansAndBacklinksInHistory() throws Exception {
+        var task = create("Первая задача");
+        var other = create("Вторая задача");
+        var due = TODAY.plusDays(2);
+        var modified = task.edit(task.title(), task.details(), task.motivation(), due, false, "Дача",
+                task.comments(), Map.of(Task.Relation.DEPENDS_ON, List.of(other.id())));
+        var editedAt = NOW.plusMinutes(1);
+        repo.save(task, modified, TODAY, editedAt);
+        repo.schedule(task.id(), TODAY, false, NOW.plusMinutes(2));
+        repo.schedule(task.id(), TODAY, false, NOW.plusMinutes(3));
+
+        reopen();
+        var history = repo.task(task.id()).comments().stream().map(Task.Comment::text).toList();
+        assertEquals(List.of(
+                "Дата плана изменена\nБыло:\n" + TODAY + "\nСтало:\n—",
+                "Связи «Зависит от» изменены\nБыло:\n—\nСтало:\n• Вторая задача",
+                "Добавление в поиск после закрытия\nБыло:\nДа\nСтало:\nНет",
+                "Местоположение изменено\nБыло:\nЛюбое\nСтало:\nДача",
+                "Срок «Сделать до» изменён\nБыло:\n—\nСтало:\n" + due,
+                "Дата плана изменена\nБыло:\n—\nСтало:\n" + TODAY,
+                "Задача создана"), history);
+        var backlink = repo.task(other.id()).comments().get(0);
+        assertEquals("Связи «Блокирует» изменены\nБыло:\n—\nСтало:\n• Первая задача", backlink.text());
+        assertEquals(editedAt, backlink.date());
+
+        repo.locations(List.of(Task.ANYWHERE));
+        assertEquals("Местоположение изменено\nБыло:\nДача\nСтало:\nЛюбое",
+                repo.task(task.id()).comments().get(0).text());
     }
 
     @Test public void savesDatedHistoryAndRepairsAliasesOnlyForTheOpenedDay() throws Exception {
@@ -1120,7 +1159,7 @@ public final class TrackRepositoryTest {
         repo.schedule(draft.id(), tomorrow, true, NOW.plusMinutes(1));
         repo.schedule(draft.id(), tomorrow, true, NOW.plusMinutes(2));
         var current = repo.task(draft.id());
-        assertEquals(List.of("Задача запланирована на " + tomorrow, "Задача запланирована на " + TODAY,
+        assertEquals(List.of("Дата плана изменена\nБыло:\n—\nСтало:\n" + tomorrow, "Дата плана изменена\nБыло:\n—\nСтало:\n" + TODAY,
                         "Задача создана"),
                 current.comments().stream().map(Task.Comment::text).toList());
         assertEquals(List.of(NOW.plusMinutes(1), NOW, NOW),

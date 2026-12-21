@@ -2,6 +2,7 @@ package ru.obstrack.core;
 
 import java.io.IOException;
 import java.time.LocalDate;
+import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.HashMap;
@@ -28,7 +29,7 @@ final class VaultEdit {
         this.journal = journal;
     }
 
-    void put(Task updated) throws IOException {
+    void put(Task updated, OffsetDateTime now) throws IOException {
         Task old = task(updated.id());
         if (updated.equals(old)) return;
         if (updated.trigger() != null && updated.status() == Task.Status.OPEN
@@ -36,12 +37,13 @@ final class VaultEdit {
                 && hasOpenTrigger(updated.trigger(), updated.id()))
             throw new IOException("Для этого триггера уже есть открытая задача");
 
+        if (old != null) updated = withEditHistory(old, updated, now);
         changed.put(updated.id(), updated);
         for (var relation : Task.Relation.values()) {
             List<UUID> before = old == null ? List.of() : old.linked(relation);
             List<UUID> after = updated.linked(relation);
-            for (UUID id : before) if (!after.contains(id)) backlink(id, relation, updated.id(), false);
-            for (UUID id : after) if (!before.contains(id)) backlink(id, relation, updated.id(), true);
+            for (UUID id : before) if (!after.contains(id)) backlink(id, relation, updated.id(), false, now);
+            for (UUID id : after) if (!before.contains(id)) backlink(id, relation, updated.id(), true, now);
             if (old != null && !old.title().equals(updated.title()))
                 for (UUID id : after) if (!changed.containsKey(id)) changed.put(id, data.loadTask(id));
         }
@@ -53,7 +55,7 @@ final class VaultEdit {
         LocalDate oldDate = old == null ? null : old.closedOn();
         LocalDate newDate = updated.closedOn();
         if (!Objects.equals(oldDate, newDate)) {
-            if (oldDate != null) dayResults(oldDate).removeIf(entry -> entry.id().equals(updated.id()));
+            if (oldDate != null) dayResults(oldDate).removeIf(entry -> entry.id().equals(old.id()));
             if (newDate != null) dayResults(newDate).add(0, ResultsIndex.Entry.from(updated));
         } else if (newDate != null) {
             var summary = ResultsIndex.Entry.from(updated);
@@ -100,7 +102,7 @@ final class VaultEdit {
         list.add(destination, id);
     }
 
-    void locations(List<String> values) throws IOException {
+    void locations(List<String> values, OffsetDateTime now) throws IOException {
         locations = List.copyOf(values);
         for (var entry : data.openIndex.values())
             if (!locations.contains(entry.location())) data.loadTask(entry.id());
@@ -109,7 +111,7 @@ final class VaultEdit {
         for (Task task : data.tasks.values())
             if (!locations.contains(task.location()))
                 put(task.edit(task.title(), task.details(), task.motivation(), task.due(), task.indexOnClose(),
-                        Task.ANYWHERE, task.comments(), task.links()));
+                        Task.ANYWHERE, task.comments(), task.links()), now);
         for (Trigger trigger : data.triggers.values())
             if (!locations.contains(trigger.location()))
                 trigger(trigger.id(), new Trigger(trigger.id(), trigger.title(), Task.ANYWHERE, trigger.mode(),
@@ -272,10 +274,46 @@ final class VaultEdit {
         return updated == null ? data.openIndex.get(id) : BacklogIndex.Entry.from(updated);
     }
 
-    private void backlink(UUID other, Task.Relation relation, UUID id, boolean add) throws IOException {
+    private Task withEditHistory(Task old, Task updated, OffsetDateTime now) throws IOException {
+        updated = updated.recordChange(now, "Заголовок изменён", old.title(), updated.title())
+                .recordChange(now, "Детали реализации изменены", old.details(), updated.details())
+                .recordChange(now, "Мотивация изменена", old.motivation(), updated.motivation())
+                .recordChange(now, "Срок «Сделать до» изменён", old.due(), updated.due())
+                .recordChange(now, "Местоположение изменено", old.location(), updated.location())
+                .recordChange(now, "Добавление в поиск после закрытия", yesNo(old.indexOnClose()), yesNo(updated.indexOnClose()))
+                .recordChange(now, "Триггер изменён", old.trigger(), updated.trigger());
+        return withLinkHistory(old, updated, now);
+    }
+
+    private static String yesNo(boolean value) {
+        return value ? "Да" : "Нет";
+    }
+
+    private Task withLinkHistory(Task old, Task updated, OffsetDateTime now) throws IOException {
+        for (var relation : Task.Relation.values()) {
+            var before = old.linked(relation);
+            var after = updated.linked(relation);
+            if (!before.equals(after)) {
+                updated = updated.comment(now, Task.changeText("Связи «" + relation.label + "» изменены",
+                        linkNames(before), linkNames(after)));
+            }
+        }
+        return updated;
+    }
+
+    private String linkNames(List<UUID> ids) throws IOException {
+        var names = new ArrayList<String>();
+        for (UUID id : ids) {
+            if (!changed.containsKey(id)) data.loadUnindexedTask(id);
+            names.add("• " + title(id));
+        }
+        return String.join("\n", names);
+    }
+
+    private void backlink(UUID other, Task.Relation relation, UUID id, boolean add, OffsetDateTime now) throws IOException {
         Task target = changed.get(other);
         if (target == null) target = data.loadTask(other);
-        changed.put(other, target.relate(relation.reverse(), id, add));
+        changed.put(other, withLinkHistory(target, target.relate(relation.reverse(), id, add), now));
     }
 
     private String title(UUID id) {

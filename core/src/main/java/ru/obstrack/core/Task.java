@@ -97,14 +97,27 @@ public record Task(UUID id, String title, String details, String motivation, Sta
         if (next == Status.OPEN) date = null;
         if (next == status && Objects.equals(date, closedOn)) return this;
         var history = new ArrayList<>(comments);
-        String message = next == status
-                ? "Дата закрытия изменена с " + closedOn + " на " + date
-                : "Статус изменён: «" + status + "» → «" + next + "»";
+        var changes = new ArrayList<String>();
+        if (next != status) changes.add(changeText("Статус изменён", status, next));
+        if (!Objects.equals(closedOn, date)) changes.add(changeText("Дата закрытия изменена", closedOn, date));
+        String message = String.join("\n\n", changes);
         if (next == Status.DONE && date != null && date.isBefore(now.toLocalDate()))
             message += "\nВыполнено задним числом: " + date;
         history.add(0, new Comment(UUID.randomUUID(), now, message, true));
         return new Task(id, title, details, motivation, next, created, next == status ? statusChanged : now,
                 date, due, indexOnClose, location, trigger, history, links);
+    }
+
+    static String changeText(String label, Object before, Object after) {
+        return label + "\nБыло:\n" + historyValue(before) + "\nСтало:\n" + historyValue(after);
+    }
+
+    private static String historyValue(Object value) {
+        return value == null || value.toString().isBlank() ? "—" : value.toString();
+    }
+
+    Task recordChange(OffsetDateTime now, String label, Object before, Object after) {
+        return Objects.equals(before, after) ? this : comment(now, changeText(label, before, after));
     }
 
     Task comment(OffsetDateTime now, String text) {
