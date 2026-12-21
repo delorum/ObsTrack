@@ -17,11 +17,20 @@ final class BacklogIndex {
     private static final String METADATA = " <!-- obstrack: ";
     private static final Gson JSON = new Gson();
 
-    record Entry(UUID id, String title, LocalDate due, String location, UUID trigger) {
+    record Entry(UUID id, String title, LocalDate due, String location, UUID trigger, Boolean indexOnClose) {
         static Entry from(Task task) {
+            return from(task, task.indexOnClose());
+        }
+
+        private static Entry from(Task task, Boolean indexOnClose) {
             return task.status() == Task.Status.OPEN
-                    ? new Entry(task.id(), task.title(), task.due(), task.location(), task.trigger())
+                    ? new Entry(task.id(), task.title(), task.due(), task.location(), task.trigger(), indexOnClose)
                     : null;
+        }
+
+        boolean matches(Task task) {
+            // Older indexes do not include the search setting.
+            return equals(indexOnClose == null ? from(task, null) : from(task));
         }
 
         boolean deadlinePassed(LocalDate today) { return due != null && today.isAfter(due); }
@@ -38,6 +47,7 @@ final class BacklogIndex {
             if (entry.due() != null) fields.addProperty("due", entry.due().toString());
             if (!entry.location().equals(Task.ANYWHERE)) fields.addProperty("location", entry.location());
             if (entry.trigger() != null) fields.addProperty("trigger", entry.trigger().toString());
+            if (entry.indexOnClose() != null) fields.addProperty("index_on_close", entry.indexOnClose());
             out.append("- ").append(Markdown.wiki(id, entry.title())).append(METADATA)
                     .append(JSON.toJson(fields)).append(" -->\n");
         }
@@ -59,8 +69,9 @@ final class BacklogIndex {
             var after = fields.has("after") ? LocalDate.parse(fields.get("after").getAsString()) : null;
             var location = fields.has("location") ? fields.get("location").getAsString() : Task.ANYWHERE;
             var trigger = fields.has("trigger") ? UUID.fromString(fields.get("trigger").getAsString()) : null;
+            Boolean indexOnClose = fields.has("index_on_close") ? fields.get("index_on_close").getAsBoolean() : null;
             if (!wiki.equals(Markdown.wiki(id, title))
-                    || result.putIfAbsent(id, new Entry(id, title, due, location, trigger)) != null)
+                    || result.putIfAbsent(id, new Entry(id, title, due, location, trigger, indexOnClose)) != null)
                 throw new IllegalArgumentException("Некорректная запись об открытой задаче: " + id);
         }
         return result;

@@ -54,20 +54,22 @@ public final class Board {
     public Task task(UUID id) { return tasks.get(id); }
 
     public record Card(UUID id, String title, Task.Status status, LocalDate due,
-                       String location, Task task) {
+                       String location, boolean indexOnClose, Task task) {
         public boolean deadlinePassed(LocalDate today) { return due != null && today.isAfter(due); }
     }
 
     public Card card(UUID id) {
         var open = openIndex.get(id);
-        if (open != null)
-            return new Card(id, open.title(), Task.Status.OPEN, open.due(), open.location(), tasks.get(id));
-        var entry = closedIndex.get(id);
         var task = tasks.get(id);
+        if (open != null) {
+            boolean indexOnClose = task != null ? task.indexOnClose() : Boolean.TRUE.equals(open.indexOnClose());
+            return new Card(id, open.title(), Task.Status.OPEN, open.due(), open.location(), indexOnClose, task);
+        }
+        var entry = closedIndex.get(id);
         if (entry != null)
-            return new Card(id, entry.title(), entry.status(), entry.due(), entry.location(), task);
+            return new Card(id, entry.title(), entry.status(), entry.due(), entry.location(), false, task);
         return task == null ? null
-                : new Card(id, task.title(), task.status(), task.due(), task.location(), task);
+                : new Card(id, task.title(), task.status(), task.due(), task.location(), false, task);
     }
 
     public List<LocalDate> upcoming(UUID id) { return upcoming.getOrDefault(id, List.of()); }
@@ -85,7 +87,7 @@ public final class Board {
     public List<Card> closed(LocalDate date) {
         return results.getOrDefault(date, List.of()).stream().map(entry -> new Card(entry.id(), entry.title(),
                 entry.status(), entry.due(), locations.contains(entry.location()) ? entry.location() : Task.ANYWHERE,
-                tasks.get(entry.id()))).collect(toList());
+                false, tasks.get(entry.id()))).collect(toList());
     }
 
     public record DayView(boolean past, List<Card> planned, List<Card> finished) {}

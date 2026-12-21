@@ -25,6 +25,32 @@ public final class TrackRepositoryTest {
         reopen();
     }
 
+    @Test public void searchIndicatorUsesBacklogMetadataAndAcceptsOlderIndexes() throws Exception {
+        var indexed = create("Добавить в поиск");
+        var hidden = create("Пропустить");
+        var updated = hidden.edit(hidden.title(), hidden.details(), hidden.motivation(), hidden.due(),
+                false, hidden.location(), hidden.comments(), hidden.links());
+        repo.save(hidden, updated, TODAY, NOW);
+
+        reopen();
+        assertNull(board().card(indexed.id()).task());
+        assertTrue(board().card(indexed.id()).indexOnClose());
+        assertFalse(board().planned(TODAY).get(0).indexOnClose());
+
+        vault.write(Paths.BACKLOG, vault.read(Paths.BACKLOG)
+                .replace(",\"index_on_close\":true", "").replace(",\"index_on_close\":false", ""));
+        reopen();
+        assertFalse(board().card(indexed.id()).indexOnClose());
+        assertTrue(repo.task(indexed.id()).indexOnClose());
+        assertTrue(board().card(indexed.id()).indexOnClose());
+        assertFalse(repo.task(hidden.id()).indexOnClose());
+
+        repo.synchronize(TODAY);
+        reopen();
+        assertTrue(board().card(indexed.id()).indexOnClose());
+        assertFalse(board().card(hidden.id()).indexOnClose());
+    }
+
     @Test public void buildsMissingClosedIndexAndKeepsItInSyncWithTaskChanges() throws Exception {
         Task active = create("Открытая");
         Task item = create("Закрытая [задача] | тест");
@@ -129,8 +155,8 @@ public final class TrackRepositoryTest {
         vault.listedDirectories.clear();
         vault.written.clear();
         assertEquals(List.of(
-                new Board.Card(cancelled.id(), cancelled.title(), Task.Status.CANCELLED, null, "Работа", null),
-                new Board.Card(solved.id(), solved.title(), Task.Status.DONE, due, "Дача", null)), closed(yesterday));
+                new Board.Card(cancelled.id(), cancelled.title(), Task.Status.CANCELLED, null, "Работа", false, null),
+                new Board.Card(solved.id(), solved.title(), Task.Status.DONE, due, "Дача", false, null)), closed(yesterday));
         assertEquals(List.of(Paths.results(yesterday)), vault.readFiles);
         assertTrue(vault.listedDirectories.isEmpty());
         assertTrue(vault.written.isEmpty());

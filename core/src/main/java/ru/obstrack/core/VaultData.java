@@ -110,7 +110,7 @@ final class VaultData {
         try {
             task = file(store, path, text -> Markdown.task(id, text));
             if (openIndex.containsKey(id)) {
-                if (!openIndex.get(id).equals(BacklogIndex.Entry.from(task)))
+                if (!openIndex.get(id).matches(task))
                     throw invalid(path, "задача отличается от записи в Бэклог.md");
             } else if (closedIndex.containsKey(id)) {
                 if (!closedIndex.get(id).matches(task))

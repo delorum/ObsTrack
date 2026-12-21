@@ -3,6 +3,7 @@ package ru.obstrack.ui;
 import static java.util.stream.Collectors.toList;
 
 import android.graphics.Typeface;
+import android.graphics.drawable.Drawable;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.ImageButton;
@@ -88,6 +89,7 @@ final class BoardRows extends RecyclerView.Adapter<BoardRows.Holder> {
     static final class Holder extends RecyclerView.ViewHolder {
         private final TextView title;
         private TextView hint;
+        private Drawable searchIcon;
         private ImageButton closedToggle;
         private ImageButton primary;
         private Row row;
@@ -121,7 +123,11 @@ final class BoardRows extends RecyclerView.Adapter<BoardRows.Holder> {
             title = Ui.label(context, "", 16);
             text.addView(title);
             hint = Ui.label(context, "", 12);
-            text.addView(hint);
+            text.addView(hint, new LinearLayout.LayoutParams(Ui.WRAP, Ui.WRAP));
+            hint.setCompoundDrawablePadding(Ui.dp(context, 4));
+            searchIcon = context.getDrawable(R.drawable.ic_search).mutate();
+            int iconSize = Ui.dp(context, 12);
+            searchIcon.setBounds(0, 0, iconSize, iconSize);
             text.setOnClickListener(v -> actions.edit(row.task));
             text.setOnLongClickListener(v -> actions.startDrag(this));
             Ui.add(container, text, 0, Ui.WRAP, 1);
@@ -148,8 +154,15 @@ final class BoardRows extends RecyclerView.Adapter<BoardRows.Holder> {
             title.setTypeface(null, row.urgent ? Typeface.BOLD : Typeface.NORMAL);
             title.setTextColor(row.urgent ? Ui.RED : Ui.TEXT);
             hint.setText(row.label);
-            hint.setVisibility(row.label.isEmpty() ? View.GONE : View.VISIBLE);
-            hint.setTextColor(row.urgent ? Ui.RED : Ui.SECONDARY);
+            boolean showSearch = task.indexOnClose();
+            int color = row.urgent ? Ui.RED : Ui.SECONDARY;
+            hint.setVisibility(row.label.isEmpty() && !showSearch ? View.GONE : View.VISIBLE);
+            hint.setTextColor(color);
+            searchIcon.setTint(color);
+            hint.setCompoundDrawablesRelative(null, null, showSearch ? searchIcon : null, null);
+            hint.setContentDescription(showSearch
+                    ? (row.label.isEmpty() ? "" : row.label + " · ") + "Добавить в поиск после закрытия"
+                    : null);
             primary.setVisibility(!row.backlog && row.statusLocked ? View.INVISIBLE : View.VISIBLE);
             primary.setLongClickable(!row.backlog);
             if (row.backlog) {
