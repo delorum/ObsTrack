@@ -129,6 +129,8 @@ public final class CalendarDialog {
             legendText.append(COUNTER_SEPARATOR);
             appendColor(legendText, "Срочно", Ui.RED);
             legendText.append(COUNTER_SEPARATOR);
+            appendColor(legendText, "В день срока", Ui.ACCENT);
+            legendText.append("\n");
             appendColor(legendText, "Сделано", Ui.SOLVED);
             legendText.append(COUNTER_SEPARATOR);
             appendColor(legendText, "Отменено", Ui.SECONDARY);
@@ -220,7 +222,9 @@ public final class CalendarDialog {
             int start = text.length();
             appendCounter(text, description, start, counts.planned(), "В плане", Ui.TEXT);
             appendCounter(text, description, start, counts.urgent(), "Срочно", Ui.RED);
-            int openCounters = Integer.signum(counts.planned()) + Integer.signum(counts.urgent());
+            appendCounter(text, description, start, counts.onDeadline(), "В день срока", Ui.ACCENT);
+            int openCounters = Integer.signum(counts.planned()) + Integer.signum(counts.urgent())
+                    + Integer.signum(counts.onDeadline());
             int closedCounters = Integer.signum(counts.solved()) + Integer.signum(counts.otherClosed());
             int closedStart = openCounters + closedCounters > 2 ? text.length() : start;
             appendCounter(text, description, closedStart, counts.solved(), "Сделано", Ui.SOLVED);

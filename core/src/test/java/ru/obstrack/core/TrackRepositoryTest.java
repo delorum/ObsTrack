@@ -1009,7 +1009,7 @@ public final class TrackRepositoryTest {
         repo.schedule(morning.id(), TODAY, true, NOW);
         repo.save(future, future, tomorrow, NOW);
         repo.schedule(elsewhere.id(), tomorrow, true, NOW);
-        assertEquals(List.of(future.id(), morning.id()),
+        assertEquals(List.of(morning.id(), future.id()),
                 ids(board().searchBacklog("План", Set.of("Дача"), true)));
         assertEquals(List.of(old.id()), ids(board().searchBacklog("План", Set.of("Дача"), false)));
         assertEquals(new CalendarCounts.DayCounts(2, 0, 0), calendarCounts(tomorrow, TODAY));
@@ -1260,7 +1260,23 @@ public final class TrackRepositoryTest {
         assertTrue(repaired.searchLinks(hidden.title(), planned.id(), Set.of()).isEmpty());
     }
 
-    @Test public void calendarSplitsPlansUsingTheSameTodayAsTheList() throws Exception {
+    @Test public void scheduledOrderFollowsFirstPlanAndColorsFollowEachPlanDate() throws Exception {
+        var due = TODAY.plusDays(12);
+        var task = create("Событие", Task.NO_LOCATION, due);
+        var other = create("Другая");
+        var first = due.minusDays(8);
+        repo.schedule(task.id(), due, true, NOW);
+        repo.schedule(task.id(), first, true, NOW);
+        repo.schedule(other.id(), first, true, NOW);
+        repo.schedule(task.id(), due.minusDays(7), true, NOW);
+        reopen();
+        assertEquals(List.of(task.id(), other.id()), ids(board().searchBacklog("", Set.of(), true)));
+        assertEquals(new CalendarCounts.DayCounts(2, 0, 0), calendarCounts(first, TODAY));
+        assertEquals(new CalendarCounts.DayCounts(0, 1, 0, 0, 0, false), calendarCounts(due.minusDays(7), TODAY));
+        assertEquals(new CalendarCounts.DayCounts(0, 0, 1, 0, 0, false), calendarCounts(due, TODAY));
+    }
+
+    @Test public void calendarUsesPlanDateAndSeparatesDeadlineDay() throws Exception {
         var soon = create("Скоро", Task.NO_LOCATION, TODAY.plusDays(7));
         var later = create("Через восемь дней", Task.NO_LOCATION, TODAY.plusDays(8));
         var day = TODAY.plusDays(3);
@@ -1270,8 +1286,8 @@ public final class TrackRepositoryTest {
         assertFalse(board().urgent(board().card(later.id())));
         vault.readFiles.clear();
         var reader = new CalendarCounts(vault);
-        assertEquals(new CalendarCounts.DayCounts(1, 1, 0, 0, false), reader.read(day, TODAY));
-        assertEquals(new CalendarCounts.DayCounts(0, 2, 0, 0, false), reader.read(day, TODAY.plusDays(1)));
+        assertEquals(new CalendarCounts.DayCounts(0, 2, 0, 0, 0, false), reader.read(day, TODAY));
+        assertEquals(new CalendarCounts.DayCounts(0, 2, 0, 0, 0, false), reader.read(day, TODAY.plusDays(1)));
         assertEquals(List.of(Paths.plan(day), Paths.BACKLOG, Paths.plan(day)), vault.readFiles);
     }
 
@@ -1286,7 +1302,7 @@ public final class TrackRepositoryTest {
         repo.status(solved.id(), Task.Status.DONE, TODAY, NOW);
         repo.status(cancelled.id(), Task.Status.CANCELLED, TODAY, NOW);
         reopen();
-        assertEquals(new CalendarCounts.DayCounts(1, 1, 1, 1, false), calendarCounts(TODAY, TODAY));
+        assertEquals(new CalendarCounts.DayCounts(1, 0, 1, 1, 1, false), calendarCounts(TODAY, TODAY));
     }
 
     @Test public void calendarReadsOnlyTheRequestedDayAndUsesStatusesWithoutTheArchive() throws Exception {
@@ -1324,7 +1340,7 @@ public final class TrackRepositoryTest {
         reopen();
         vault.readFiles.clear();
 
-        assertEquals(new CalendarCounts.DayCounts(0, 0, 0, 0, true), calendarCounts(TODAY, TODAY));
+        assertEquals(new CalendarCounts.DayCounts(0, 0, 0, 0, 0, true), calendarCounts(TODAY, TODAY));
         assertEquals(List.of(Paths.results(TODAY)), vault.readFiles);
 
         repo.synchronize(TODAY);
@@ -1370,7 +1386,7 @@ public final class TrackRepositoryTest {
         assertFalse(cardIds(remaining).contains(target.id()));
     }
 
-    @Test public void expiredClosedTaskCannotReopenThroughQuickActionOrEditor() throws Exception {
+    @Test public void expiredTaskAllowsCorrectionsAndReopeningWithClearedDeadline() throws Exception {
         Task task = create("Просроченная", "Дача", TODAY);
         var tomorrow = NOW.plusDays(1);
         repo.refresh(tomorrow);
@@ -1378,16 +1394,15 @@ public final class TrackRepositoryTest {
         Task closed = repo.task(task.id());
         assertEquals(Task.Status.CANCELLED, closed.status());
         assertThrows(IOException.class, () -> repo.status(task.id(), Task.Status.OPEN, null, tomorrow));
-        Task withoutDeadline = closed.edit(closed.title(), closed.details(), closed.motivation(), null,
-                closed.indexOnClose(), closed.location(), closed.comments(), closed.links());
-        assertThrows(IOException.class, () -> repo.save(closed,
-                withoutDeadline.changeStatus(Task.Status.OPEN, null, tomorrow), null, tomorrow));
-        assertThrows(IOException.class, () -> repo.save(closed, withoutDeadline, null, tomorrow));
-        for (Task.Status status : List.of(Task.Status.DONE))
-            assertThrows(IOException.class, () -> repo.save(closed,
-                    closed.changeStatus(status, TODAY, tomorrow), null, tomorrow));
-        assertEquals(closed, repo.task(task.id()));
-        assertEquals(List.of(), board().searchBacklog("Просроченная", Set.of("Дача"), false));
+        repo.save(closed, closed.changeStatus(Task.Status.DONE, TODAY, tomorrow), null, tomorrow);
+        reopen();
+        var done = repo.task(task.id());
+        assertEquals(Task.Status.DONE, done.status());
+        assertEquals(TODAY, done.closedOn());
+        var cleared = done.edit(done.title(), done.details(), done.motivation(), null,
+                done.indexOnClose(), done.location(), done.comments(), done.links());
+        repo.save(done, cleared.changeStatus(Task.Status.OPEN, null, tomorrow), null, tomorrow);
+        assertEquals(Task.Status.OPEN, repo.task(task.id()).status());
     }
 
     @Test public void allClosedStatusesLeaveBacklogAndAnUnexpiredTaskCanBeReopened() throws Exception {

@@ -76,10 +76,8 @@ public final class TaskEditor {
         title.input().setMaxLines(Integer.MAX_VALUE);
         title.input().setHorizontallyScrolling(false);
         var selectors = Ui.row(context);
-        boolean statusLocked = task != null && task.deadlinePassed(LocalDate.now());
         if (task != null) {
             var statusButton = Ui.action(context, status.label, () -> {});
-            statusButton.setEnabled(!statusLocked);
             statusButton.setOnClickListener(v -> Form.select(context, List.of(Task.Status.values()), status, value -> {
                 status = value;
                 statusButton.setText(value.label);
@@ -97,7 +95,6 @@ public final class TaskEditor {
         Form.add(form.body, selectors);
 
         var deadline = Form.date(context, "Сделать до", due, true, value -> due = value);
-        deadline.setEnabled(!statusLocked);
         Form.add(form.body, deadline);
 
         closedButton = Ui.action(context, "", () -> Dialogs.date(context,

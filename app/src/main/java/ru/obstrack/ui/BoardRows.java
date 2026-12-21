@@ -18,6 +18,7 @@ import java.util.List;
 
 import ru.obstrack.R;
 import ru.obstrack.core.Board.Card;
+import ru.obstrack.core.Board.PlanKind;
 import ru.obstrack.core.Task;
 
 final class BoardRows extends RecyclerView.Adapter<BoardRows.Holder> {
@@ -29,12 +30,12 @@ final class BoardRows extends RecyclerView.Adapter<BoardRows.Holder> {
         void toggleClosed();
     }
 
-    record Row(Card task, String label, boolean urgent, boolean closedExpanded, boolean statusLocked, boolean backlog, int type) {
-        static Row task(Card task, String hint, boolean urgent, boolean statusLocked, boolean backlog) {
-            return new Row(task, hint, urgent, false, statusLocked, backlog, 0);
+    record Row(Card task, String label, PlanKind kind, boolean closedExpanded, boolean statusLocked, boolean backlog, int type) {
+        static Row task(Card task, String hint, PlanKind kind, boolean statusLocked, boolean backlog) {
+            return new Row(task, hint, kind, false, statusLocked, backlog, 0);
         }
-        static Row heading(String title, boolean closedExpanded) { return new Row(null, title, false, closedExpanded, false, false, 1); }
-        static Row message(String title) { return new Row(null, title, false, false, false, false, 2); }
+        static Row heading(String title, boolean closedExpanded) { return new Row(null, title, PlanKind.ORDINARY, closedExpanded, false, false, 1); }
+        static Row message(String title) { return new Row(null, title, PlanKind.ORDINARY, false, false, false, 2); }
         Object key() { return task == null ? type : task.id(); }
     }
 
@@ -151,15 +152,20 @@ final class BoardRows extends RecyclerView.Adapter<BoardRows.Holder> {
             }
             Card task = row.task;
             title.setText(task.title());
-            title.setTypeface(null, row.urgent ? Typeface.BOLD : Typeface.NORMAL);
+            int openColor = switch (row.kind) {
+                case ON_DEADLINE -> Ui.ACCENT;
+                case URGENT -> Ui.RED;
+                case ORDINARY -> Ui.TEXT;
+            };
+            title.setTypeface(null, row.kind != PlanKind.ORDINARY ? Typeface.BOLD : Typeface.NORMAL);
             title.setTextColor(switch (task.status()) {
-                case OPEN -> row.urgent ? Ui.RED : Ui.TEXT;
+                case OPEN -> openColor;
                 case DONE -> Ui.SOLVED;
                 case CANCELLED -> Ui.SECONDARY;
             });
             hint.setText(row.label);
             boolean showSearch = task.indexOnClose();
-            int color = row.urgent ? Ui.RED : Ui.SECONDARY;
+            int color = row.kind == PlanKind.ORDINARY ? Ui.SECONDARY : openColor;
             hint.setVisibility(row.label.isEmpty() && !showSearch ? View.GONE : View.VISIBLE);
             hint.setTextColor(color);
             searchIcon.setTint(color);

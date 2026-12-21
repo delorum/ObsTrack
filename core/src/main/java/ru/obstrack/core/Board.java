@@ -7,6 +7,7 @@ import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -41,7 +42,7 @@ public final class Board {
         titles = new HashMap<>();
         for (UUID id : backlog) titles.put(id, normalize(openIndex.get(id).title()));
         data.closedIndex.forEach((id, entry) -> titles.put(id, normalize(entry.title())));
-        upcoming = new HashMap<>();
+        upcoming = new LinkedHashMap<>();
         data.plans.forEach((date, ids) -> {
             if (!date.isBefore(today))
                 ids.forEach(id -> upcoming.computeIfAbsent(id, key -> new ArrayList<>()).add(date));
@@ -103,10 +104,17 @@ public final class Board {
 
     public List<Card> searchBacklog(String query, Set<String> places, boolean scheduledOnly) {
         String key = normalize(query.strip());
+        if (scheduledOnly) {
+            // First occurrence wins, in date order and then in each day's manual order.
+            return upcoming.keySet().stream().filter(openIndex::containsKey)
+                    .filter(id -> places.isEmpty() || places.contains(openIndex.get(id).location()))
+                    .filter(id -> rank(titles.get(id), key) >= 0)
+                    .map(this::card).collect(toList());
+        }
         var matches = new ArrayList<Match>();
         for (UUID id : backlog) {
             Card task = card(id);
-            if (!matchesPlanning(task, scheduledOnly)) continue;
+            if (!matchesPlanning(task, false)) continue;
             if (!places.isEmpty() && !places.contains(task.location())) continue;
             int match = rank(titles.get(id), key);
             if (match >= 0) matches.add(new Match(task, match, daysLeft(task)));
@@ -150,11 +158,15 @@ public final class Board {
         return task.due() == null ? Long.MAX_VALUE : ChronoUnit.DAYS.between(today, task.due());
     }
 
-    static boolean urgent(LocalDate today, LocalDate due) {
-        return due != null && ChronoUnit.DAYS.between(today, due) <= URGENT_DAYS;
+    public enum PlanKind { ORDINARY, URGENT, ON_DEADLINE }
+
+    public static PlanKind planKind(LocalDate planned, LocalDate due) {
+        if (planned.equals(due)) return PlanKind.ON_DEADLINE;
+        if (due != null && ChronoUnit.DAYS.between(planned, due) <= URGENT_DAYS) return PlanKind.URGENT;
+        return PlanKind.ORDINARY;
     }
 
-    public boolean urgent(Card task) { return urgent(today, task.due()); }
+    public boolean urgent(Card task) { return daysLeft(task) <= URGENT_DAYS; }
 
     private static String normalize(String value) { return value.toLowerCase(Locale.ROOT).replace('ё', 'е'); }
 

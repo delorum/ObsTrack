@@ -31,6 +31,7 @@ import java.util.concurrent.Executor;
 import ru.obstrack.R;
 import ru.obstrack.core.Board;
 import ru.obstrack.core.Board.Card;
+import ru.obstrack.core.Board.PlanKind;
 import ru.obstrack.core.Task;
 
 public final class BoardScreen implements BoardRows.Actions {
@@ -152,7 +153,7 @@ public final class BoardScreen implements BoardRows.Actions {
         gestures = new ItemTouchHelper(new BoardGestures(rows, new BoardGestures.Actions() {
             @Override public boolean enabled() { return !busy && !searching && (!backlog || searchMode != SearchMode.CLOSED); }
             @Override public boolean backlog() { return backlog; }
-            @Override public boolean canDrag() { return !backlog || query.isBlank(); }
+            @Override public boolean canDrag() { return !backlog || searchMode == SearchMode.BACKLOG && query.isBlank(); }
             @Override public boolean sameGroup(Card first, Card second) {
                 return !backlog || board.urgent(first) == board.urgent(second);
             }
@@ -367,25 +368,27 @@ public final class BoardScreen implements BoardRows.Actions {
 
     private BoardRows.Row row(Card task, boolean withPlans) {
         var hints = taskHints(task, board.daysLeft(task));
-        boolean urgent = task.status() == Task.Status.OPEN && board.urgent(task);
-        if (withPlans) {
+        PlanKind kind = PlanKind.ORDINARY;
+        if (task.status() == Task.Status.OPEN) {
             var dates = board.upcoming(task.id());
-            if (!dates.isEmpty()) {
-                var format = DateTimeFormatter.ofPattern("dd.MM");
-                var names = dates.stream().limit(2)
-                        .map(date -> date.equals(LocalDate.now()) ? "сегодня" : date.format(format)).collect(toList());
+            if (!backlog) kind = Board.planKind(day, task.due());
+            else if (withPlans && !dates.isEmpty()) {
+                kind = Board.planKind(dates.get(0), task.due());
+                var format = DateTimeFormatter.ofPattern("dd.MM.yyyy");
+                var names = dates.stream().limit(2).map(format::format).collect(toList());
                 hints.add("В плане: " + String.join(", ", names) + (dates.size() > 2 ? " +" + (dates.size() - 2) : ""));
-            }
+            } else if (board.urgent(task)) kind = PlanKind.URGENT;
         }
-        return BoardRows.Row.task(task, String.join(" · ", hints), urgent,
-                task.deadlinePassed(board.today()) || backlog && searchMode == SearchMode.CLOSED, withPlans);
+        boolean locked = backlog ? searchMode == SearchMode.CLOSED
+                : task.status() != Task.Status.OPEN && task.deadlinePassed(board.today());
+        return BoardRows.Row.task(task, String.join(" · ", hints), kind, locked, withPlans);
     }
 
     @Override public void edit(Card task) { if (!busy) actions.edit(task, backlog ? null : day); }
 
     @Override public boolean startDrag(RecyclerView.ViewHolder holder) {
         Card task = rows.taskAt(holder.getAdapterPosition());
-        if (busy || searching || (backlog && (searchMode == SearchMode.CLOSED || !query.isBlank()))
+        if (busy || searching || (backlog && (searchMode != SearchMode.BACKLOG || !query.isBlank()))
                 || task == null || task.status() != Task.Status.OPEN) return false;
         gestures.startDrag(holder);
         return true;
@@ -422,7 +425,10 @@ public final class BoardScreen implements BoardRows.Actions {
     private void swipe(Card task) {
         if (busy) return;
         if (backlog) {
-            Dialogs.menu(context, new String[]{"Запланировать на сегодня", "Запланировать на другую дату", "В начало списка"},
+            String[] options = searchMode == SearchMode.SCHEDULED
+                    ? new String[]{"Запланировать на сегодня", "Запланировать на другую дату"}
+                    : new String[]{"Запланировать на сегодня", "Запланировать на другую дату", "В начало списка"};
+            Dialogs.menu(context, options,
                     index -> {
                         if (index == 0) actions.schedule(task, LocalDate.now(), true);
                         if (index == 1) choosePlanDate(task);

@@ -82,11 +82,9 @@ public final class TrackRepository {
         if (original != null) {
             if (!original.created().equals(updated.created()))
                 throw new IOException("Дату создания задачи нельзя изменить.");
-            if (original.status() != updated.status()
-                    && (original.deadlinePassed(today) || updated.deadlinePassed(today)))
-                throw new IOException("Срок истёк. Статус задачи нельзя изменить.");
-            if (original.deadlinePassed(today) && !Objects.equals(original.due(), updated.due()))
-                throw new IOException("Срок задачи уже истёк.");
+            if (original.status() != Task.Status.OPEN && updated.status() == Task.Status.OPEN
+                    && updated.deadlinePassed(today))
+                throw new IOException("Чтобы открыть задачу заново, перенесите или очистите срок «Сделать до».");
         }
         if (!data.knowsLocation(updated.location())) throw new IOException("Местоположение больше не существует");
         if (updated.status() == Task.Status.OPEN && planned != null) requirePlanningDate(planned, today, updated.due());
