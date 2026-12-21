@@ -72,6 +72,9 @@ public final class TaskEditor {
         form = new Form(context, task == null ? "Новая задача" : "Задача", back);
         form.icon(R.drawable.ic_save, "Сохранить задачу", () -> save(save));
         title = form.field("Заголовок", task == null ? "" : task.title(), false);
+        // Keep single-line keyboard input while allowing the field to wrap and grow.
+        title.input().setMaxLines(Integer.MAX_VALUE);
+        title.input().setHorizontallyScrolling(false);
         var selectors = Ui.row(context);
         boolean statusLocked = task != null && task.deadlinePassed(LocalDate.now());
         if (task != null) {
