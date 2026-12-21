@@ -65,7 +65,8 @@ public final class BoardScreen implements BoardRows.Actions {
     private Board board;
     private LocalDate day = LocalDate.now();
     private boolean backlog;
-    private boolean scheduledOnly;
+    private enum SearchMode { BACKLOG, SCHEDULED, CLOSED }
+    private SearchMode searchMode = SearchMode.BACKLOG;
     private boolean closedExpanded = true;
     private String query = "";
     private int pageSize = Board.PAGE_SIZE;
@@ -132,7 +133,7 @@ public final class BoardScreen implements BoardRows.Actions {
         });
         Ui.add(filterRow, field.layout(), 0, Ui.WRAP, 1);
         Ui.icon(filterRow, Ui.icon(context, R.drawable.ic_clear, "Очистить поиск", () -> field.input().setText("")));
-        filters = Ui.icon(context, R.drawable.ic_filter, "Местоположения", this::choosePlaces);
+        filters = Ui.icon(context, R.drawable.ic_filter, "Фильтры задач", this::chooseFilters);
         Ui.icon(filterRow, filters);
         var filterParams = new AppBarLayout.LayoutParams(Ui.MATCH, Ui.WRAP);
         filterParams.setScrollFlags(AppBarLayout.LayoutParams.SCROLL_FLAG_SCROLL
@@ -149,7 +150,7 @@ public final class BoardScreen implements BoardRows.Actions {
         rows = new BoardRows(this);
         list.setAdapter(rows);
         gestures = new ItemTouchHelper(new BoardGestures(rows, new BoardGestures.Actions() {
-            @Override public boolean enabled() { return !busy && !searching; }
+            @Override public boolean enabled() { return !busy && !searching && (!backlog || searchMode != SearchMode.CLOSED); }
             @Override public boolean backlog() { return backlog; }
             @Override public boolean canDrag() { return !backlog || query.isBlank(); }
             @Override public boolean sameGroup(Card first, Card second) {
@@ -173,7 +174,7 @@ public final class BoardScreen implements BoardRows.Actions {
                         if (!backlog || revision != searchRevision || rows.getItemCount() != start) return;
                         var page = new ArrayList<BoardRows.Row>();
                         for (int i = start; i < Math.min(pageSize, matches.size()); i++)
-                            page.add(row(matches.get(i), true));
+                            page.add(row(matches.get(i), searchMode != SearchMode.CLOSED));
                         rows.append(page);
                     });
                 }
@@ -219,7 +220,7 @@ public final class BoardScreen implements BoardRows.Actions {
     public LocalDate visibleDay() { return backlog ? null : day; }
 
     private void displayMode() {
-        heading.setText(backlog ? "Бэклог" : "ObsTrack");
+        updateHeading();
         var toolbar = (LinearLayout) heading.getParent();
         var toggle = (android.widget.ImageButton) toolbar.getChildAt(1);
         toggle.setImageResource(backlog ? R.drawable.ic_today : R.drawable.ic_list);
@@ -243,32 +244,46 @@ public final class BoardScreen implements BoardRows.Actions {
         actions.openDay(day);
     }
 
-    private void choosePlaces() {
+    private void updateHeading() {
+        heading.setText(!backlog ? "ObsTrack" : searchMode == SearchMode.CLOSED ? "Завершённые" : "Бэклог");
+    }
+
+    private void chooseFilters() {
         if (board == null || busy) return;
         var options = new ArrayList<>(board.locations);
         int scheduledOption = options.size();
         options.add("Запланировано");
+        int closedOption = options.size();
+        options.add("Завершённые");
         boolean[] checked = new boolean[options.size()];
         for (int i = 0; i < scheduledOption; i++) checked[i] = placeFilter.contains(options.get(i));
-        checked[scheduledOption] = scheduledOnly;
-        boolean[] planned = {scheduledOnly};
+        checked[scheduledOption] = searchMode == SearchMode.SCHEDULED;
+        checked[closedOption] = searchMode == SearchMode.CLOSED;
+        SearchMode[] mode = {searchMode};
         var draft = new LinkedHashSet<>(placeFilter);
-        new AlertDialog.Builder(context).setTitle("Местоположения")
+        new AlertDialog.Builder(context).setTitle("Фильтры задач")
                 .setMultiChoiceItems(options.toArray(String[]::new), checked, (dialog, index, enabled) -> {
-                    if (index == scheduledOption) planned[0] = enabled;
-                    else if (enabled) draft.add(options.get(index));
+                    if (index == scheduledOption || index == closedOption) {
+                        mode[0] = !enabled ? SearchMode.BACKLOG
+                                : index == scheduledOption ? SearchMode.SCHEDULED : SearchMode.CLOSED;
+                        if (enabled) {
+                            int other = index == scheduledOption ? closedOption : scheduledOption;
+                            ((AlertDialog) dialog).getListView().setItemChecked(other, false);
+                        }
+                    } else if (enabled) draft.add(options.get(index));
                     else draft.remove(options.get(index));
                 })
-                .setPositiveButton("Применить", (dialog, which) -> setFilters(draft, planned[0]))
-                .setNeutralButton("Сбросить", (dialog, which) -> setFilters(Set.of(), false))
+                .setPositiveButton("Применить", (dialog, which) -> setFilters(draft, mode[0]))
+                .setNeutralButton("Сбросить", (dialog, which) -> setFilters(Set.of(), SearchMode.BACKLOG))
                 .setNegativeButton("Отмена", null).show();
     }
 
-    private void setFilters(Set<String> values, boolean planned) {
-        scheduledOnly = planned;
+    private void setFilters(Set<String> values, SearchMode mode) {
+        searchMode = mode;
         placeFilter.clear();
         placeFilter.addAll(values);
         pageSize = Board.PAGE_SIZE;
+        updateHeading();
         updateSearch(true);
     }
 
@@ -276,9 +291,10 @@ public final class BoardScreen implements BoardRows.Actions {
         int revision = ++searchRevision;
         if (board == null) return;
         var filtersLabel = new ArrayList<>(placeFilter);
-        if (scheduledOnly) filtersLabel.add("Запланировано");
-        filters.setContentDescription(filtersLabel.isEmpty() ? "Местоположения"
-                : "Местоположения: " + String.join(", ", filtersLabel));
+        if (searchMode == SearchMode.SCHEDULED) filtersLabel.add("Запланировано");
+        if (searchMode == SearchMode.CLOSED) filtersLabel.add("Завершённые");
+        filters.setContentDescription(filtersLabel.isEmpty() ? "Фильтры задач"
+                : "Фильтры задач · " + String.join(", ", filtersLabel));
         filters.setAlpha(filtersLabel.isEmpty() ? .7f : 1f);
         if (!backlog) {
             searching = false;
@@ -289,10 +305,11 @@ public final class BoardScreen implements BoardRows.Actions {
         Board snapshot = board;
         String text = query;
         Set<String> places = Set.copyOf(placeFilter);
-        boolean planned = scheduledOnly;
+        SearchMode mode = searchMode;
         ui.removeCallbacksAndMessages(null);
         ui.postDelayed(() -> searchWorker.execute(() -> {
-            var result = snapshot.searchBacklog(text, places, planned);
+            var result = mode == SearchMode.CLOSED ? snapshot.searchClosed(text, places)
+                    : snapshot.searchBacklog(text, places, mode == SearchMode.SCHEDULED);
             ui.post(() -> {
                 if (revision != searchRevision) return;
                 matches = result;
@@ -309,9 +326,15 @@ public final class BoardScreen implements BoardRows.Actions {
         if (backlog) {
             for (int i = 0; i < Math.min(pageSize, matches.size()); i++) {
                 Card task = board.card(matches.get(i).id());
-                if (task != null && board.matchesPlanning(task, scheduledOnly)) items.add(row(task, true));
+                if (task == null) continue;
+                if (searchMode == SearchMode.CLOSED) {
+                    if (board.isIndexedClosed(task.id())) items.add(row(task, false));
+                } else if (board.matchesPlanning(task, searchMode == SearchMode.SCHEDULED)) {
+                    items.add(row(task, true));
+                }
             }
-            if (items.isEmpty()) items.add(BoardRows.Row.message("Задач нет"));
+            if (items.isEmpty()) items.add(BoardRows.Row.message(
+                    searchMode == SearchMode.CLOSED ? "Завершённые задачи не найдены" : "Задач нет"));
         } else {
             var view = board.dayView(day, LocalDate.now());
             for (Card task : view.planned()) items.add(row(task, false));
@@ -355,21 +378,21 @@ public final class BoardScreen implements BoardRows.Actions {
             }
         }
         return BoardRows.Row.task(task, String.join(" · ", hints), urgent,
-                task.deadlinePassed(board.today()), withPlans);
+                task.deadlinePassed(board.today()) || backlog && searchMode == SearchMode.CLOSED, withPlans);
     }
 
     @Override public void edit(Card task) { if (!busy) actions.edit(task, backlog ? null : day); }
 
     @Override public boolean startDrag(RecyclerView.ViewHolder holder) {
         Card task = rows.taskAt(holder.getAdapterPosition());
-        if (busy || searching || (backlog && !query.isBlank())
+        if (busy || searching || (backlog && (searchMode == SearchMode.CLOSED || !query.isBlank()))
                 || task == null || task.status() != Task.Status.OPEN) return false;
         gestures.startDrag(holder);
         return true;
     }
 
     @Override public void primaryAction(Card task) {
-        if (busy) return;
+        if (busy || (backlog && (searching || searchMode == SearchMode.CLOSED))) return;
         var today = LocalDate.now();
         if (backlog) choosePlanDate(task);
         else if (!task.deadlinePassed(today))

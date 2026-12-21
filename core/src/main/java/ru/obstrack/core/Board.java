@@ -116,6 +116,20 @@ public final class Board {
         return matches.stream().map(Match::task).collect(toList());
     }
 
+    public boolean isIndexedClosed(UUID id) { return closedIndex.containsKey(id); }
+
+    public List<Card> searchClosed(String query, Set<String> places) {
+        String key = normalize(query.strip());
+        return closedIndex.values().stream()
+                .filter(entry -> places.isEmpty() || places.contains(entry.location()))
+                .map(entry -> new LinkMatch(entry.id(), rank(titles.get(entry.id()), key)))
+                .filter(match -> match.rank() >= 0)
+                .sorted(Comparator.comparingInt(LinkMatch::rank)
+                        .thenComparing(match -> closedIndex.get(match.id()).date(), Comparator.reverseOrder())
+                        .thenComparing(LinkMatch::id))
+                .map(match -> card(match.id())).collect(toList());
+    }
+
     public List<Card> searchLinks(String query, UUID source, Set<UUID> linked) {
         String key = normalize(query.strip());
         return titles.keySet().stream().filter(id -> !id.equals(source) && !linked.contains(id))

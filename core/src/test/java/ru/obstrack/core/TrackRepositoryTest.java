@@ -25,6 +25,32 @@ public final class TrackRepositoryTest {
         reopen();
     }
 
+    @Test public void searchClosedCombinesTitleAndLocationUsingOnlyTheIndex() throws Exception {
+        var older = create("Отчёт за неделю", "Работа", null);
+        var cancelled = create("Отчёт за день", "Работа", null);
+        var elsewhere = create("Отчёт дома", "Квартира", null);
+        create("Отчёт в бэклоге", "Работа", null);
+        var hidden = create("Отчёт вне поиска", "Работа", null);
+        var excluded = hidden.edit(hidden.title(), hidden.details(), hidden.motivation(), hidden.due(),
+                false, hidden.location(), hidden.comments(), hidden.links());
+        repo.save(hidden, excluded, null, NOW);
+        repo.status(older.id(), Task.Status.DONE, TODAY.minusDays(1), NOW);
+        repo.status(cancelled.id(), Task.Status.CANCELLED, TODAY, NOW);
+        repo.status(elsewhere.id(), Task.Status.DONE, TODAY, NOW);
+        repo.status(hidden.id(), Task.Status.DONE, TODAY, NOW);
+
+        reopen();
+        vault.readFiles.clear();
+        var board = board();
+        assertEquals(List.of(cancelled.id(), older.id()), ids(board.searchClosed("ОТЧЕТ", Set.of("Работа"))));
+        assertEquals(List.of(older.id()), ids(board.searchClosed("отчёт за неделю", Set.of("Работа"))));
+        assertEquals(List.of(elsewhere.id()), ids(board.searchClosed("", Set.of("Квартира"))));
+        assertEquals(Set.of(older.id(), cancelled.id(), elsewhere.id()),
+                Set.copyOf(ids(board.searchClosed("", Set.of()))));
+        assertTrue(board.searchClosed("вне поиска", Set.of()).isEmpty());
+        assertTrue(vault.readFiles.isEmpty());
+    }
+
     @Test public void searchIndicatorUsesBacklogMetadataAndAcceptsOlderIndexes() throws Exception {
         var indexed = create("Добавить в поиск");
         var hidden = create("Пропустить");
