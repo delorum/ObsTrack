@@ -218,13 +218,12 @@ public final class CalendarDialog {
         var text = new SpannableStringBuilder(Integer.toString(date.getDayOfMonth()));
         if (counts != null) {
             int start = text.length();
-            boolean enabled = cell.isEnabled();
-            appendCounter(text, description, start, counts.planned(), "В плане", enabled ? Ui.TEXT : Ui.SECONDARY);
-            appendCounter(text, description, start, counts.urgent(), "Срочно", enabled ? Ui.RED : Ui.SECONDARY);
+            appendCounter(text, description, start, counts.planned(), "В плане", Ui.TEXT);
+            appendCounter(text, description, start, counts.urgent(), "Срочно", Ui.RED);
             int openCounters = Integer.signum(counts.planned()) + Integer.signum(counts.urgent());
             int closedCounters = Integer.signum(counts.solved()) + Integer.signum(counts.otherClosed());
             int closedStart = openCounters + closedCounters > 2 ? text.length() : start;
-            appendCounter(text, description, closedStart, counts.solved(), "Сделано", enabled ? Ui.SOLVED : Ui.SECONDARY);
+            appendCounter(text, description, closedStart, counts.solved(), "Сделано", Ui.SOLVED);
             appendCounter(text, description, closedStart, counts.otherClosed(), "Отменено", Ui.SECONDARY);
             if (counts.oldResults()) description.append(" · Старый формат итогов");
             if (text.length() > start) text.setSpan(new RelativeSizeSpan(.65f), start, text.length(),
