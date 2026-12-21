@@ -131,7 +131,11 @@ public final class TrackRepository {
     public void reschedule(UUID id, LocalDate from, LocalDate to, OffsetDateTime now) throws IOException {
         Task current = task(id);
         if (current.status() != Task.Status.OPEN) throw new IOException("Задача уже закрыта");
-        save(current, current, from, to, now);
+        Task updated = Board.isEvent(from, current.due())
+                ? current.edit(current.title(), current.details(), current.motivation(), to,
+                        current.indexOnClose(), current.location(), current.comments(), current.links())
+                : current;
+        save(current, updated, from, to, now);
     }
 
     public void openDay(LocalDate date, LocalDate today) throws IOException {

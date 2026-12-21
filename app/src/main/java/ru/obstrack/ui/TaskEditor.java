@@ -40,6 +40,8 @@ public final class TaskEditor {
     private final LinearLayout commentsPanel;
     private final LinearLayout linkPanel;
     private final TextView closedButton;
+    private final SwitchMaterial event;
+    private final TextView deadline;
     private final TextView planButton;
     private final TextView triggerLink;
     private final ArrayList<Task.Comment> comments;
@@ -82,7 +84,7 @@ public final class TaskEditor {
                 status = value;
                 statusButton.setText(value.label);
                 if (value != Task.Status.OPEN && closedOn == null) closedOn = LocalDate.now();
-                updateClosed();
+                updateDates();
             }));
             Ui.add(selectors, statusButton, 0, Ui.WRAP, 1);
         }
@@ -94,22 +96,49 @@ public final class TaskEditor {
         Ui.add(selectors, placeButton, 0, Ui.WRAP, 1);
         Form.add(form.body, selectors);
 
-        var deadline = Form.date(context, "Сделать до", due, true, value -> due = value);
+        event = new SwitchMaterial(context);
+        event.setText(R.string.event);
+        event.setMinHeight(Ui.dp(context, 48));
+        Ui.pad(event, 8, 0);
+        event.setOnCheckedChangeListener((button, checked) -> {
+            if (status != Task.Status.OPEN || checked == Board.isEvent(planned, due)) return;
+            if (checked) {
+                planned = Board.eventDate(planned, due, LocalDate.now());
+                due = planned;
+            } else {
+                due = null;
+            }
+            updateDates();
+        });
+        Form.add(form.body, event);
+
+        deadline = Ui.action(context, "", () -> Dialogs.date(context, due, true, value -> {
+            due = value;
+            updateDates();
+        }));
+        deadline.setOnLongClickListener(v -> {
+            due = null;
+            updateDates();
+            return true;
+        });
         Form.add(form.body, deadline);
 
         closedButton = Ui.action(context, "", () -> Dialogs.date(context,
                 closedOn == null ? LocalDate.now() : closedOn, date -> {
                     closedOn = date;
-                    updateClosed();
+                    updateDates();
                 }));
         Form.add(form.body, closedButton);
-        planButton = Ui.action(context, "", () -> CalendarDialog.show(context, planned, true,
-                calendar, LocalDate.now(), due, date -> {
-                    planned = date;
-                    updateClosed();
-                }));
+        planButton = Ui.action(context, "", () -> {
+            boolean linked = event.isChecked();
+            CalendarDialog.show(context, planned, !linked, calendar, LocalDate.now(), linked ? null : due, date -> {
+                planned = date;
+                if (linked) due = date;
+                updateDates();
+            });
+        });
         Form.add(form.body, planButton);
-        updateClosed();
+        updateDates();
 
         var search = new SwitchMaterial(context);
         search.setChecked(indexOnClose);
@@ -181,11 +210,19 @@ public final class TaskEditor {
         return indexOnClose ? "Добавить в поиск после закрытия" : "Не добавлять в поиск после закрытия";
     }
 
-    private void updateClosed() {
+    private void updateDates() {
         closedButton.setVisibility(status == Task.Status.OPEN ? View.GONE : View.VISIBLE);
         closedButton.setText(context.getString(R.string.closed_date, closedOn));
-        planButton.setVisibility(status == Task.Status.OPEN ? View.VISIBLE : View.GONE);
-        planButton.setText(planned == null ? "Запланировать" : context.getString(R.string.planned_date, planned));
+        boolean open = status == Task.Status.OPEN;
+        boolean linked = open && Board.isEvent(planned, due);
+        event.setVisibility(open ? View.VISIBLE : View.GONE);
+        event.setChecked(linked);
+        event.setTextColor(linked ? Ui.ACCENT : Ui.TEXT);
+        deadline.setVisibility(linked ? View.GONE : View.VISIBLE);
+        deadline.setText(context.getString(R.string.deadline_date, due == null ? "—" : due));
+        planButton.setVisibility(open ? View.VISIBLE : View.GONE);
+        planButton.setText(linked ? context.getString(R.string.event_date, planned)
+                : planned == null ? "Запланировать" : context.getString(R.string.planned_date, planned));
     }
 
     private void save(Save callback) {

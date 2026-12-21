@@ -160,8 +160,17 @@ public final class Board {
 
     public enum PlanKind { ORDINARY, URGENT, ON_DEADLINE }
 
+    public static boolean isEvent(LocalDate planned, LocalDate due) {
+        return planned != null && planned.equals(due);
+    }
+
+    public static LocalDate eventDate(LocalDate planned, LocalDate due, LocalDate today) {
+        if (planned != null && !planned.isBefore(today)) return planned;
+        return due != null && !due.isBefore(today) ? due : today;
+    }
+
     public static PlanKind planKind(LocalDate planned, LocalDate due) {
-        if (planned.equals(due)) return PlanKind.ON_DEADLINE;
+        if (isEvent(planned, due)) return PlanKind.ON_DEADLINE;
         if (due != null && ChronoUnit.DAYS.between(planned, due) <= URGENT_DAYS) return PlanKind.URGENT;
         return PlanKind.ORDINARY;
     }

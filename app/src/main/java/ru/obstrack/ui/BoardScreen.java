@@ -418,8 +418,17 @@ public final class BoardScreen implements BoardRows.Actions {
     }
 
     private void choosePlanDate(Card task) {
-        CalendarDialog.show(context, null, false, actions, LocalDate.now(), task.due(),
+        LocalDate from = board.preferredPlan(task.id(), null, LocalDate.now());
+        if (Board.isEvent(from, task.due())) movePlan(task, from);
+        else CalendarDialog.show(context, null, false, actions, LocalDate.now(), task.due(),
                 date -> actions.schedule(task, date, true));
+    }
+
+    private void movePlan(Card task, LocalDate from) {
+        LocalDate limit = Board.isEvent(from, task.due()) ? null : task.due();
+        CalendarDialog.show(context, from, false, actions, LocalDate.now(), limit, date -> {
+            if (!from.equals(date)) actions.reschedule(task, from, date);
+        });
     }
 
     private void swipe(Card task) {
@@ -430,7 +439,12 @@ public final class BoardScreen implements BoardRows.Actions {
                     : new String[]{"Запланировать на сегодня", "Запланировать на другую дату", "В начало списка"};
             Dialogs.menu(context, options,
                     index -> {
-                        if (index == 0) actions.schedule(task, LocalDate.now(), true);
+                        if (index == 0) {
+                            LocalDate today = LocalDate.now();
+                            LocalDate from = board.preferredPlan(task.id(), null, today);
+                            if (Board.isEvent(from, task.due())) actions.reschedule(task, from, today);
+                            else actions.schedule(task, today, true);
+                        }
                         if (index == 1) choosePlanDate(task);
                         if (index == 2) actions.move(task, null, null);
                     });
@@ -441,10 +455,7 @@ public final class BoardScreen implements BoardRows.Actions {
                         if (index == 0) actions.status(task.id(), Task.Status.DONE);
                         if (index == 1) actions.status(task.id(), Task.Status.CANCELLED);
                         if (index == 2) actions.move(task, null, from);
-                        if (index == 3) CalendarDialog.show(context, from, false, actions, LocalDate.now(), task.due(),
-                                date -> {
-                                    if (!from.equals(date)) actions.reschedule(task, from, date);
-                                });
+                        if (index == 3) movePlan(task, from);
                         if (index == 4) actions.schedule(task, from, false);
                     });
         }

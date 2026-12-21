@@ -936,6 +936,35 @@ public final class TrackRepositoryTest {
         assertTrue(closed(TODAY).isEmpty());
     }
 
+    @Test public void eventDatePrefersPlanThenDeadlineThenToday() {
+        var tomorrow = TODAY.plusDays(1);
+        assertEquals(tomorrow, Board.eventDate(tomorrow, TODAY.plusDays(3), TODAY));
+        assertEquals(tomorrow, Board.eventDate(null, tomorrow, TODAY));
+        assertEquals(TODAY, Board.eventDate(null, null, TODAY));
+        assertEquals(TODAY, Board.eventDate(null, TODAY.minusDays(1), TODAY));
+        assertFalse(Board.isEvent(null, null));
+        assertFalse(Board.isEvent(null, TODAY));
+        assertTrue(Board.isEvent(tomorrow, tomorrow));
+    }
+
+    @Test public void reschedulingEventMovesDeadlineAndPlanTogether() throws Exception {
+        Task task = create("Спектакль", Task.NO_LOCATION, TODAY);
+        repo.schedule(task.id(), TODAY, true, NOW);
+        var target = TODAY.plusDays(5);
+        assertThrows(IOException.class, () -> repo.reschedule(task.id(), TODAY, TODAY.minusDays(1), NOW));
+        repo.reschedule(task.id(), TODAY, target, NOW.plusMinutes(1));
+        reopen();
+        var moved = repo.task(task.id());
+        assertEquals(target, moved.due());
+        assertEquals(List.of(target), board().upcoming(task.id()));
+        String change = "\nБыло:\n" + TODAY + "\nСтало:\n" + target;
+        assertTrue(moved.comments().stream().anyMatch(c -> c.text().contains("Дата плана изменена" + change)));
+        assertTrue(moved.comments().stream().anyMatch(c -> c.text().contains("Срок «Сделать до» изменён" + change)));
+        repo.reschedule(task.id(), target, TODAY, NOW.plusMinutes(2));
+        assertEquals(TODAY, repo.task(task.id()).due());
+        assertEquals(List.of(TODAY), board().upcoming(task.id()));
+    }
+
     @Test public void rescheduleMovesOnlyTheSelectedPlanAndHonorsDeadline() throws Exception {
         LocalDate target = TODAY.plusDays(2);
         LocalDate other = TODAY.plusDays(1);
