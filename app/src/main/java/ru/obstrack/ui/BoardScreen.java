@@ -390,8 +390,7 @@ public final class BoardScreen implements BoardRows.Actions {
                 hints.add("Сделать до: " + task.due());
             }
         }
-        if (!open) hints.add(task.status().label);
-        else if (planned != null) hints.add(planned.format(PLAN_DATE));
+        if (open && planned != null) hints.add(planned.format(PLAN_DATE));
         return hints;
     }
 

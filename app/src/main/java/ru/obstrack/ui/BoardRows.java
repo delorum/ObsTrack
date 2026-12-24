@@ -152,6 +152,7 @@ final class BoardRows extends RecyclerView.Adapter<BoardRows.Holder> {
             }
             Card task = row.task;
             title.setText(task.title());
+            title.setStateDescription(task.status() == Task.Status.OPEN ? null : task.status().label);
             int openColor = switch (row.kind) {
                 case ON_DEADLINE -> Ui.ACCENT;
                 case URGENT -> Ui.RED;

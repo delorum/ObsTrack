@@ -40,8 +40,12 @@ public final class BoardScreenTest {
         assertEquals(List.of(), BoardScreen.taskHints(plain, Long.MAX_VALUE, null));
     }
 
-    @Test public void showsDueDateAndStatusForClosedTasks() {
-        var task = new Card(UUID.randomUUID(), "Дело", Task.Status.DONE, DUE, Task.NO_LOCATION, false, null);
-        assertEquals(List.of("Сделать до: 2026-12-27", "Сделано"), BoardScreen.taskHints(task, -1, null));
+    @Test public void closedHintsKeepDetailsAndOmitStatus() {
+        for (var status : List.of(Task.Status.DONE, Task.Status.CANCELLED)) {
+            var task = new Card(UUID.randomUUID(), "Дело", status, DUE, "Работа", false, null);
+            assertEquals(List.of("Работа", "Сделать до: 2026-12-27"), BoardScreen.taskHints(task, -1, null));
+            var plain = new Card(UUID.randomUUID(), "Дело", status, null, Task.NO_LOCATION, false, null);
+            assertEquals(List.of(), BoardScreen.taskHints(plain, Long.MAX_VALUE, null));
+        }
     }
 }
