@@ -8,6 +8,7 @@ import android.os.Looper;
 import android.view.Gravity;
 import android.view.View;
 import android.widget.LinearLayout;
+import android.widget.ScrollView;
 import android.widget.TextView;
 
 import androidx.appcompat.app.AlertDialog;
@@ -17,6 +18,8 @@ import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 
 import com.google.android.material.appbar.AppBarLayout;
+import com.google.android.material.checkbox.MaterialCheckBox;
+import com.google.android.material.switchmaterial.SwitchMaterial;
 
 import java.time.LocalDate;
 import java.time.format.DateTimeFormatter;
@@ -66,7 +69,15 @@ public final class BoardScreen implements BoardRows.Actions {
     private Board board;
     private LocalDate day = LocalDate.now();
     private boolean backlog;
-    private enum SearchMode { BACKLOG, SCHEDULED, CLOSED }
+    enum SearchMode {
+        BACKLOG, SCHEDULED, CLOSED;
+
+        SearchMode withSwitch(SearchMode option, boolean enabled) {
+            if (enabled) return option;
+            return this == option ? BACKLOG : this;
+        }
+    }
+
     private SearchMode searchMode = SearchMode.BACKLOG;
     private boolean closedExpanded = true;
     private String query = "";
@@ -249,31 +260,49 @@ public final class BoardScreen implements BoardRows.Actions {
         heading.setText(!backlog ? "ObsTrack" : searchMode == SearchMode.CLOSED ? "Завершённые" : "Бэклог");
     }
 
+    private SwitchMaterial modeSwitch(String title, SearchMode option) {
+        var toggle = new SwitchMaterial(context);
+        toggle.setText(title);
+        toggle.setTextColor(Ui.TEXT);
+        toggle.setMinHeight(Ui.dp(context, 48));
+        toggle.setChecked(searchMode == option);
+        return toggle;
+    }
+
     private void chooseFilters() {
         if (board == null || busy) return;
-        var options = new ArrayList<>(board.locations);
-        int scheduledOption = options.size();
-        options.add("Запланировано");
-        int closedOption = options.size();
-        options.add("Завершённые");
-        boolean[] checked = new boolean[options.size()];
-        for (int i = 0; i < scheduledOption; i++) checked[i] = placeFilter.contains(options.get(i));
-        checked[scheduledOption] = searchMode == SearchMode.SCHEDULED;
-        checked[closedOption] = searchMode == SearchMode.CLOSED;
+        var scroll = new ScrollView(context);
+        var content = Ui.column(context);
+        Ui.pad(content, 24, 8);
+        scroll.addView(content);
+        var scheduled = modeSwitch("Запланировано", SearchMode.SCHEDULED);
+        var closed = modeSwitch("Завершено", SearchMode.CLOSED);
         SearchMode[] mode = {searchMode};
+        scheduled.setOnCheckedChangeListener((button, checked) -> {
+            mode[0] = mode[0].withSwitch(SearchMode.SCHEDULED, checked);
+            if (checked) closed.setChecked(false);
+        });
+        closed.setOnCheckedChangeListener((button, checked) -> {
+            mode[0] = mode[0].withSwitch(SearchMode.CLOSED, checked);
+            if (checked) scheduled.setChecked(false);
+        });
+        content.addView(scheduled);
+        content.addView(closed);
+
         var draft = new LinkedHashSet<>(placeFilter);
-        new AlertDialog.Builder(context).setTitle("Фильтры задач")
-                .setMultiChoiceItems(options.toArray(String[]::new), checked, (dialog, index, enabled) -> {
-                    if (index == scheduledOption || index == closedOption) {
-                        mode[0] = !enabled ? SearchMode.BACKLOG
-                                : index == scheduledOption ? SearchMode.SCHEDULED : SearchMode.CLOSED;
-                        if (enabled) {
-                            int other = index == scheduledOption ? closedOption : scheduledOption;
-                            ((AlertDialog) dialog).getListView().setItemChecked(other, false);
-                        }
-                    } else if (enabled) draft.add(options.get(index));
-                    else draft.remove(options.get(index));
-                })
+        for (String location : board.locations) {
+            var box = new MaterialCheckBox(context);
+            box.setText(location);
+            box.setTextColor(Ui.TEXT);
+            box.setMinHeight(Ui.dp(context, 48));
+            box.setChecked(draft.contains(location));
+            box.setOnCheckedChangeListener((button, checked) -> {
+                if (checked) draft.add(location);
+                else draft.remove(location);
+            });
+            content.addView(box);
+        }
+        new AlertDialog.Builder(context).setTitle("Фильтры задач").setView(scroll)
                 .setPositiveButton("Применить", (dialog, which) -> setFilters(draft, mode[0]))
                 .setNeutralButton("Сбросить", (dialog, which) -> setFilters(Set.of(), SearchMode.BACKLOG))
                 .setNegativeButton("Отмена", null).show();
@@ -293,7 +322,7 @@ public final class BoardScreen implements BoardRows.Actions {
         if (board == null) return;
         var filtersLabel = new ArrayList<>(placeFilter);
         if (searchMode == SearchMode.SCHEDULED) filtersLabel.add("Запланировано");
-        if (searchMode == SearchMode.CLOSED) filtersLabel.add("Завершённые");
+        if (searchMode == SearchMode.CLOSED) filtersLabel.add("Завершено");
         filters.setContentDescription(filtersLabel.isEmpty() ? "Фильтры задач"
                 : "Фильтры задач · " + String.join(", ", filtersLabel));
         filters.setAlpha(filtersLabel.isEmpty() ? .7f : 1f);
