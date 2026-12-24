@@ -47,6 +47,7 @@ public final class BoardScreen implements BoardRows.Actions {
         void settings();
     }
 
+    private static final DateTimeFormatter PLAN_DATE = DateTimeFormatter.ofPattern("dd.MM.yyyy");
     private static final DateTimeFormatter DATE = DateTimeFormatter.ofPattern("EEE, d MMM yyyy", new Locale("ru"));
     private final Context context;
     private final Actions actions;
@@ -378,10 +379,10 @@ public final class BoardScreen implements BoardRows.Actions {
         rows.replace(items);
     }
 
-    static List<String> taskHints(Card task, long daysLeft) {
+    static List<String> taskHints(Card task, long daysLeft, LocalDate planned) {
         var hints = new ArrayList<String>();
         boolean open = task.status() == Task.Status.OPEN;
-        if (task.due() != null || !task.location().isEmpty()) hints.add(Task.locationLabel(task.location()));
+        if (!task.location().isEmpty()) hints.add(task.location());
         if (task.due() != null) {
             if (open) {
                 hints.add(daysLeft == 0 ? "Срок сегодня" : daysLeft < 0 ? "Срок истёк" : "До срока: " + daysLeft + " дн.");
@@ -390,20 +391,19 @@ public final class BoardScreen implements BoardRows.Actions {
             }
         }
         if (!open) hints.add(task.status().label);
+        else if (planned != null) hints.add(planned.format(PLAN_DATE));
         return hints;
     }
 
     private BoardRows.Row row(Card task, boolean withPlans) {
-        var hints = taskHints(task, board.daysLeft(task));
+        var dates = withPlans ? board.upcoming(task.id()) : List.<LocalDate>of();
+        LocalDate planned = dates.isEmpty() ? null : dates.get(0);
+        var hints = taskHints(task, board.daysLeft(task), planned);
         PlanKind kind = PlanKind.ORDINARY;
         if (task.status() == Task.Status.OPEN) {
-            var dates = board.upcoming(task.id());
             if (!backlog) kind = Board.planKind(day, task.due());
-            else if (withPlans && !dates.isEmpty()) {
-                kind = Board.planKind(dates.get(0), task.due());
-                var format = DateTimeFormatter.ofPattern("dd.MM.yyyy");
-                hints.add("В плане: " + dates.get(0).format(format));
-            } else if (board.urgent(task)) kind = PlanKind.URGENT;
+            else if (planned != null) kind = Board.planKind(planned, task.due());
+            else if (board.urgent(task)) kind = PlanKind.URGENT;
         }
         boolean locked = backlog ? searchMode == SearchMode.CLOSED
                 : task.status() != Task.Status.OPEN && task.deadlinePassed(board.today());
