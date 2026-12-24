@@ -15,7 +15,8 @@ import java.util.function.Function;
 import java.util.regex.Pattern;
 
 final class VaultData {
-    static final String FORMAT = "# ObsTrack\n\nВерсия формата: 1\n";
+    static final String FORMAT = "# ObsTrack\n\nВерсия формата: 2\n";
+    static final String LEGACY_FORMAT = "# ObsTrack\n\nВерсия формата: 1\n";
     static final String PLAN_HEADING = "План";
     static final List<String> DEFAULT_LOCATIONS = List.of("Квартира", "Дача", "За ноутом", "Работа");
     private static final Pattern TASK_BUCKET = Pattern.compile("[0-9a-f]{2}");
@@ -33,13 +34,14 @@ final class VaultData {
     List<String> locations;
     final Map<UUID, List<TriggerHistory.Entry>> histories = new HashMap<>();
     private final Storage store;
+    private List<String> obsolete;
+    private boolean legacy;
 
     private VaultData(Storage store) { this.store = store; }
 
-    static VaultData loadIndexed(Storage store) throws IOException {
+    static VaultData loadIndexed(Storage store, Journal journal) throws IOException {
         var data = new VaultData(store);
         data.loadSettings();
-        data.plans.putAll(data.index(Paths.PLANS, PlanIndex::read));
         data.setClosedIndex(data.index(Paths.CLOSED, ClosedIndex::read));
         data.openIndex.putAll(data.index(Paths.BACKLOG, BacklogIndex::read));
         data.backlog = List.copyOf(data.openIndex.keySet());
@@ -50,11 +52,18 @@ final class VaultData {
                 throw needsSync(Paths.BACKLOG, "неизвестное местоположение: " + entry.location());
         }
         data.loadTriggers(store);
+        if (data.legacy) data.migratePlans(journal);
+        for (var entry : data.openIndex.values())
+            if (entry.planned() != null)
+                data.plans.computeIfAbsent(entry.planned(), key -> new ArrayList<>()).add(entry.id());
+        data.plans.replaceAll((day, ids) -> List.copyOf(ids));
         return data;
     }
 
     private void loadSettings() throws IOException {
-        if (!FORMAT.equals(file(store, Paths.SCHEMA, Function.identity()).replace("\r\n", "\n")))
+        String format = file(store, Paths.SCHEMA, Function.identity()).replace("\r\n", "\n");
+        legacy = LEGACY_FORMAT.equals(format);
+        if (!legacy && !FORMAT.equals(format))
             throw invalid(Paths.SCHEMA, "неизвестная версия формата");
         locations = file(store, Paths.LOCATIONS, Markdown::locations);
         validateLocations(locations);
@@ -139,9 +148,10 @@ final class VaultData {
     void readPlan(LocalDate day) throws IOException {
         String path = Paths.plan(day);
         List<UUID> ids = readDayFile(path, text -> Markdown.index(text, PLAN_HEADING));
-        if (!ids.equals(plans.getOrDefault(day, List.of())))
-            throw needsSync(path, "план отличается от записи в Планы.md");
-        for (UUID id : ids) loadUnindexedTask(id);
+        var expected = plans.getOrDefault(day, List.of());
+        if (ids.size() != expected.size() || !new java.util.HashSet<>(ids).containsAll(expected))
+            throw needsSync(path, "состав плана отличается от дат в Бэклог.md");
+        if (!ids.isEmpty()) plans.put(day, List.copyOf(ids));
     }
 
     List<ResultsIndex.Entry> readResults(LocalDate day) throws IOException {
@@ -224,7 +234,8 @@ final class VaultData {
 
     static void synchronize(Storage store, Journal journal, LocalDate today) throws IOException {
         var data = new VaultData(store);
-        var root = children(store, Paths.ROOT);
+        data.obsolete = new ArrayList<>();
+        var root = data.children(store, Paths.ROOT);
         var known = java.util.Set.of("Задачи", "Триггеры", "Хроника", "Формат.md", "Местоположения.md",
                 "Бэклог.md", "Завершенные.md", "Планы.md", "Состояние триггеров.md", "Архив повторов",
                 "История триггеров");
@@ -236,6 +247,18 @@ final class VaultData {
         var emptyChronicle = new ArrayList<String>();
         var resultOrder = new TreeMap<LocalDate, List<UUID>>();
         data.loadDays(store, Paths.DAYS, 0, today, emptyChronicle, resultOrder);
+        for (String path : List.of(Paths.PLANS, Paths.ROOT + "/Состояние триггеров.md"))
+            if (root.get(path.substring(Paths.ROOT.length() + 1)) == Storage.Kind.FILE) data.obsolete.add(path);
+        for (var child : data.optionalChildren(store, Paths.ARCHIVE).entrySet()) {
+            String path = Paths.ARCHIVE + "/" + child.getKey();
+            noteId(path, child);
+            data.obsolete.add(path);
+        }
+        if (root.containsKey("Архив повторов")) emptyChronicle.add(Paths.ARCHIVE);
+        for (var child : data.optionalChildren(store, Paths.TRIGGER_HISTORY).entrySet()) {
+            String path = Paths.TRIGGER_HISTORY + "/" + child.getKey();
+            if (!data.triggers.containsKey(noteId(path, child))) data.obsolete.add(path);
+        }
         data.repairIndexes(journal, emptyChronicle, relocated, resultOrder);
     }
 
@@ -264,6 +287,7 @@ final class VaultData {
                 }
             }
         }
+        assignPlans(plans, open, changes, false);
         String oldBacklog = store.read(Paths.BACKLOG);
         repair(changes, Paths.BACKLOG, oldBacklog, BacklogIndex.write(
                 preserveOrder(tryIndex(oldBacklog, BacklogIndex::link), open.keySet()), open::get));
@@ -288,16 +312,64 @@ final class VaultData {
             String path = Paths.results(day);
             repair(changes, path, raw.get(path), entries.isEmpty() ? null : ResultsIndex.write(entries));
         }
-        var activePlans = new TreeMap<LocalDate, List<UUID>>();
-        for (var entry : plans.entrySet()) {
-            var day = entry.getKey();
-            var ids = List.copyOf(new LinkedHashSet<>(entry.getValue().stream().filter(tasks::containsKey).collect(java.util.stream.Collectors.toList())));
-            if (!ids.isEmpty()) activePlans.put(day, ids);
-            String path = Paths.plan(day);
+        repair(changes, Paths.SCHEMA, raw.get(Paths.SCHEMA), FORMAT);
+        for (String path : obsolete) repair(changes, path, store.read(path), null);
+        journal.commit(List.copyOf(changes.values()), List.of(), emptyChronicle);
+    }
+
+    // Upgrade the old aggregate index once. Leave the obsolete file for manual cleanup.
+    private void migratePlans(Journal journal) throws IOException {
+        var old = index(Paths.PLANS, PlanIndex::read);
+        var changes = new LinkedHashMap<String, Journal.Change>();
+        assignPlans(old, openIndex, changes, true);
+        String content = BacklogIndex.write(backlog, openIndex::get);
+        repair(changes, Paths.BACKLOG, raw.get(Paths.BACKLOG), content);
+        repair(changes, Paths.SCHEMA, raw.get(Paths.SCHEMA), FORMAT);
+        journal.commit(List.copyOf(changes.values()));
+        raw.put(Paths.BACKLOG, content);
+        raw.put(Paths.SCHEMA, FORMAT);
+        raw.remove(Paths.PLANS);
+        old.keySet().forEach(day -> raw.remove(Paths.plan(day)));
+    }
+
+    private void assignPlans(Map<LocalDate, List<UUID>> days, Map<UUID, BacklogIndex.Entry> open,
+                             Map<String, Journal.Change> changes, boolean migrating) throws IOException {
+        var duplicates = new HashMap<UUID, List<LocalDate>>();
+        for (var day : days.entrySet()) {
+            for (UUID id : day.getValue()) {
+                var entry = open.get(id);
+                if (entry == null) continue;
+                if (entry.planned() == null) open.put(id, entry.withPlan(day.getKey()));
+                else if (!entry.planned().equals(day.getKey()))
+                    duplicates.computeIfAbsent(id, key -> new ArrayList<>(List.of(entry.planned()))).add(day.getKey());
+            }
+        }
+        for (var duplicate : duplicates.entrySet()) {
+            UUID id = duplicate.getKey();
+            open.put(id, open.get(id).withPlan(lastPlannedDate(loadTask(id), duplicate.getValue())));
+        }
+        for (var day : days.entrySet()) {
+            var date = day.getKey();
+            var ids = day.getValue().stream().distinct()
+                    .filter(id -> open.containsKey(id) && date.equals(open.get(id).planned())).toList();
+            String path = Paths.plan(date);
+            if (migrating) {
+                if (ids.equals(day.getValue())) continue;
+                if (!readDayFile(path, text -> Markdown.index(text, PLAN_HEADING)).equals(day.getValue()))
+                    throw needsSync(path, "план изменён вне приложения");
+            }
             repair(changes, path, raw.get(path), ids.isEmpty() ? null : Markdown.index(PLAN_HEADING, ids, this::title));
         }
-        repair(changes, Paths.PLANS, store.read(Paths.PLANS), PlanIndex.write(activePlans));
-        journal.commit(List.copyOf(changes.values()), List.of(), emptyChronicle);
+    }
+
+    private static LocalDate lastPlannedDate(Task task, List<LocalDate> dates) {
+        for (var comment : task.comments()) {
+            if (!comment.text().startsWith("Дата плана изменена\nБыло:\n")) continue;
+            for (LocalDate day : dates)
+                if (comment.text().endsWith("\nСтало:\n" + day)) return day;
+            break;
+        }
+        return dates.get(0);
     }
 
     private Map<UUID, ClosedIndex.Entry> repairedClosedIndex(Map<UUID, ClosedIndex.Entry> closed, String markdown,
@@ -466,7 +538,19 @@ final class VaultData {
     }
 
     static Map<String, Storage.Kind> trackedChildren(Storage store, String path) throws IOException {
+        return trackedChildren(store, path, null);
+    }
+
+    private static Map<String, Storage.Kind> trackedChildren(Storage store, String path, List<String> cleanup) throws IOException {
         var entries = store.children(path);
+        if (entries != null && cleanup != null) {
+            for (var child : entries.entrySet()) {
+                String name = child.getKey();
+                if (name.contains("/") || name.equals("..") || name.equals("."))
+                    throw invalid(path, "недопустимое имя файла");
+                if (isConflictCopy(child)) cleanup.add(path + "/" + name);
+            }
+        }
         if (entries == null || entries.entrySet().stream().noneMatch(VaultData::isConflictCopy)) return entries;
         var filtered = new LinkedHashMap<>(entries);
         filtered.entrySet().removeIf(VaultData::isConflictCopy);
@@ -478,13 +562,13 @@ final class VaultData {
                 && child.getKey().toLowerCase(java.util.Locale.ROOT).contains("sync-conflict");
     }
 
-    private static Map<String, Storage.Kind> optionalChildren(Storage store, String path) throws IOException {
-        var result = trackedChildren(store, path);
+    private Map<String, Storage.Kind> optionalChildren(Storage store, String path) throws IOException {
+        var result = trackedChildren(store, path, obsolete);
         return result == null ? Map.of() : result;
     }
 
-    private static Map<String, Storage.Kind> children(Storage store, String path) throws IOException {
-        var result = trackedChildren(store, path);
+    private Map<String, Storage.Kind> children(Storage store, String path) throws IOException {
+        var result = trackedChildren(store, path, obsolete);
         if (result == null) throw invalid(path, "папка исчезла во время чтения");
         return result;
     }

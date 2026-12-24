@@ -140,7 +140,10 @@ public final class TrackRepositoryTest {
         reopen();
         repo.refresh(NOW);
         assertEquals(List.of(Paths.ROOT, Paths.TRIGGERS), vault.listedDirectories);
-        assertTrue(vault.readFiles.containsAll(List.of(Paths.BACKLOG, Paths.CLOSED, Paths.PLANS)));
+        assertTrue(vault.readFiles.containsAll(List.of(Paths.BACKLOG, Paths.CLOSED)));
+        assertFalse(vault.readFiles.contains(Paths.PLANS));
+        assertFalse(vault.entries.containsKey(Paths.PLANS));
+        assertEquals(List.of(TODAY), board().upcoming(active.id()));
         assertFalse(vault.readFiles.contains(Paths.task(archived)));
         assertFalse(vault.readFiles.contains(Paths.task(active)));
         assertNull(board().card(active.id()).task());
@@ -237,7 +240,9 @@ public final class TrackRepositoryTest {
         assertTrue(vault.listedDirectories.contains(Paths.TASKS));
         assertEquals(List.of(first.id(), second.id()), List.copyOf(BacklogIndex.read(vault.read(Paths.BACKLOG)).keySet()));
         assertEquals(List.of(archived.id()), List.copyOf(ResultsIndex.read(vault.read(Paths.results(yesterday))).keySet()));
-        assertEquals(List.of(first.id(), second.id()), PlanIndex.read(vault.read(Paths.PLANS)).get(TODAY));
+        assertNull(vault.read(Paths.PLANS));
+        assertEquals(TODAY, BacklogIndex.read(vault.read(Paths.BACKLOG)).get(first.id()).planned());
+        repo.openDay(TODAY, TODAY);
         assertEquals(List.of(first.id(), second.id()), ids(board().planned(TODAY)));
         assertEquals(List.of(archived.id()), cardIds(closed(yesterday)));
         vault.written.clear();
@@ -493,8 +498,8 @@ public final class TrackRepositoryTest {
         repo.openDay(TODAY, TODAY.plusDays(7));
         assertEquals("Старый повтор", board().closed(TODAY).get(0).title());
         repo.synchronize(TODAY.plusDays(7));
-        assertFalse(vault.listedDirectories.contains(LEGACY_ARCHIVE));
-        assertFalse(vault.readFiles.contains(oldArchivePath));
+        assertFalse(vault.entries.containsKey(LEGACY_ARCHIVE));
+        assertNull(vault.read(oldArchivePath));
     }
 
     @Test public void expiredRepeatUsesCancellationDateForTheNextPlan() throws Exception {
@@ -819,7 +824,7 @@ public final class TrackRepositoryTest {
         assertEquals("Содержимое", vault.read("Tracker/чужая заметка.md"));
     }
 
-    @Test public void ignoresSyncthingConflictCopiesWithoutReadingOrDeletingThem() throws Exception {
+    @Test public void normalRefreshIgnoresConflictCopiesAndOnlyManualSyncDeletesThem() throws Exception {
         Task original = create("Задача");
         String base = Paths.task(original).replaceFirst("\\.md$", "");
         String conflict = base + ".sync-conflict-20261204-201212-ABCDEFG.md";
@@ -837,9 +842,35 @@ public final class TrackRepositoryTest {
             assertEquals("Неполная конфликтная копия", vault.read(file));
         }
 
+        String outside = "Дневник/Хроника/заметка.sync-conflict.md";
+        vault.write(outside, "Личная заметка");
+        vault.write("Tracker-old/Планы.md", "Не трогать");
+        String state = Paths.ROOT + "/Состояние триггеров.md";
+        vault.write(state, "Старые данные");
+        vault.write(Paths.PLANS, "Не используется");
+        String orphan = Paths.triggerHistory(UUID.randomUUID());
+        vault.write(orphan, "Старый индекс");
+        String historyConflict = Paths.TRIGGER_HISTORY + "/sync-conflict-1.md";
+        vault.write(historyConflict, "Копия");
         vault.write(Paths.DAYS + "/посторонний файл.md", "Посторонний файл");
         reopen();
+        repo.refresh(NOW);
         assertThrows(IOException.class, () -> repo.synchronize(TODAY));
+        for (String file : copies) assertNotNull(vault.read(file));
+        assertEquals("Посторонний файл", vault.read(Paths.DAYS + "/посторонний файл.md"));
+        vault.delete(Paths.DAYS + "/посторонний файл.md");
+        vault.listedDirectories.clear();
+        vault.written.clear();
+        vault.readFiles.clear();
+        repo.synchronize(TODAY);
+        assertTrue(vault.listedDirectories.stream().allMatch(path -> path.equals("Tracker") || path.startsWith("Tracker/")));
+        assertTrue(vault.written.stream().allMatch(path -> path.startsWith("Tracker/")));
+        assertTrue(vault.readFiles.stream().allMatch(path -> path.startsWith("Tracker/")));
+        for (String file : copies) assertNull(vault.read(file));
+        for (String file : List.of(state, Paths.PLANS, historyConflict, orphan)) assertNull(vault.read(file));
+        assertEquals("Личная заметка", vault.read(outside));
+        assertEquals("Не трогать", vault.read("Tracker-old/Планы.md"));
+        assertEquals(original, repo.task(original.id()));
     }
 
     @Test public void changingNotesKeepsMarkdownBodyAndReciprocalLinks() throws Exception {
@@ -875,6 +906,80 @@ public final class TrackRepositoryTest {
                 repo.task(parent.id()).comments().stream().map(Task.Comment::text).toList());
     }
 
+    @Test public void dailyOrderIsLazyAndReorderingOnlyWritesThatDay() throws Exception {
+        var a = create("А");
+        var b = create("Б");
+        var c = create("В");
+        repo.schedule(a.id(), TODAY, true, NOW);
+        repo.schedule(b.id(), TODAY, true, NOW);
+        var backlog = vault.read(Paths.BACKLOG);
+        reopen();
+        repo.openDay(TODAY, TODAY);
+        assertEquals(List.of(a.id(), b.id()), ids(board().planned(TODAY)));
+        assertEquals(List.of(b.id(), a.id()), ids(board().searchBacklog("", Set.of(), true)));
+        vault.written.clear();
+        repo.move(b.id(), null, TODAY);
+        assertEquals(List.of(Paths.plan(TODAY)), vault.written);
+        assertEquals(backlog, vault.read(Paths.BACKLOG));
+        repo.move(a.id(), null, TODAY);
+        reopen();
+        repo.schedule(c.id(), TODAY, true, NOW);
+        assertEquals(List.of(a.id(), b.id(), c.id()), ids(board().planned(TODAY)));
+        assertEquals(List.of(c.id(), b.id(), a.id()), ids(board().searchBacklog("", Set.of(), true)));
+        repo.status(b.id(), Task.Status.DONE, TODAY, NOW);
+        assertEquals(List.of(a.id(), c.id()), Markdown.index(vault.read(Paths.plan(TODAY)), "План"));
+        repo.status(b.id(), Task.Status.OPEN, null, NOW);
+        assertEquals(b.id(), ids(board().searchBacklog("", Set.of(), false)).get(0));
+        assertTrue(board().upcoming(b.id()).isEmpty());
+    }
+
+    @Test public void migrationRecoversAndNeverImportsObsoletePlansAgain() throws Exception {
+        var task = create("Дело");
+        var closed = create("Закрытая");
+        repo.status(closed.id(), Task.Status.DONE, TODAY, NOW);
+        var ids = List.of(task.id(), closed.id());
+        vault.write(Paths.plan(TODAY), Markdown.index("План", ids, id -> "Дело"));
+        vault.write(Paths.PLANS, legacyPlans(Map.of(TODAY, ids)));
+        vault.write(Paths.SCHEMA, VaultData.LEGACY_FORMAT);
+        vault.failing = Paths.SCHEMA;
+        assertThrows(IOException.class, this::reopen);
+        assertNotNull(vault.payload);
+        vault.failing = null;
+        reopen();
+        assertNull(vault.payload);
+        assertEquals(VaultData.FORMAT, vault.read(Paths.SCHEMA));
+        assertEquals(TODAY, BacklogIndex.read(vault.read(Paths.BACKLOG)).get(task.id()).planned());
+        assertEquals(List.of(task.id()), Markdown.index(vault.read(Paths.plan(TODAY)), "План"));
+        assertNotNull(vault.read(Paths.PLANS));
+        var target = TODAY.plusDays(2);
+        repo.reschedule(task.id(), TODAY, target, NOW);
+        vault.readFiles.clear();
+        reopen();
+        assertFalse(vault.readFiles.contains(Paths.PLANS));
+        assertEquals(List.of(target), board().upcoming(task.id()));
+        repo.synchronize(TODAY);
+        assertNull(vault.read(Paths.PLANS));
+        assertEquals(List.of(target), board().upcoming(task.id()));
+    }
+
+    @Test public void manualSyncDerivesDatesFromDayFilesAndKeepsTheirOrder() throws Exception {
+        var a = create("А");
+        var b = create("Б");
+        repo.schedule(a.id(), TODAY, true, NOW);
+        var tomorrow = TODAY.plusDays(1);
+        vault.delete(Paths.plan(TODAY));
+        vault.write(Paths.plan(tomorrow), Markdown.index("План", List.of(a.id(), b.id()), id -> "Дело"));
+        repo.synchronize(TODAY);
+        repo.openDay(tomorrow, TODAY);
+        assertEquals(List.of(a.id(), b.id()), ids(board().planned(tomorrow)));
+        assertEquals(List.of(b.id(), a.id()), ids(board().searchBacklog("", Set.of(), true)));
+        assertEquals(List.of(tomorrow), board().upcoming(a.id()));
+        repo.refresh(NOW.plusDays(2));
+        reopen();
+        assertNull(vault.read(Paths.plan(tomorrow)));
+        assertFalse(vault.read(Paths.BACKLOG).contains("\"planned\""));
+    }
+
     @Test public void dayPlansStaySeparateAndCustomCloseMovesOnlyResult() throws Exception {
         Task one = create("Первая");
         Task two = create("Вторая");
@@ -902,7 +1007,11 @@ public final class TrackRepositoryTest {
         reopen();
         assertEquals(List.of(), closed(TODAY));
         assertEquals(List.of(two.id()), ids(board().planned(TODAY)));
-        assertEquals(List.of(tomorrow), board().upcoming(one.id()));
+        assertTrue(board().upcoming(one.id()).isEmpty());
+        assertEquals(one.id(), BacklogIndex.read(vault.read(Paths.BACKLOG)).keySet().iterator().next());
+        assertNull(vault.read(Paths.plan(tomorrow)));
+        repo.synchronize(TODAY);
+        assertTrue(board().upcoming(one.id()).isEmpty());
     }
 
     @Test public void backlogCombinesPrefixFuzzyPlaceDateAndUrgency() throws Exception {
@@ -1031,7 +1140,7 @@ public final class TrackRepositoryTest {
         assertEquals(List.of(other.id(), task.id()), ids(board().planned(TODAY)));
     }
 
-    @Test public void refreshAndSyncRepairLegacyDuplicatesUsingLastPlanOrNearestDate() throws Exception {
+    @Test public void migrationAndSyncRepairLegacyDuplicatesUsingLastPlanOrNearestDate() throws Exception {
         var later = TODAY.plusDays(3);
         var task = create("Изменили дату");
         var fallback = create("Нет истории");
@@ -1044,10 +1153,14 @@ public final class TrackRepositoryTest {
         for (boolean sync : List.of(false, true)) {
             vault.write(Paths.plan(TODAY), duplicate);
             vault.write(Paths.plan(later), duplicate);
-            vault.write(Paths.PLANS, PlanIndex.write(plans));
-            reopen();
+            vault.write(Paths.PLANS, legacyPlans(plans));
             if (sync) repo.synchronize(TODAY);
-            else repo.refresh(NOW);
+            else {
+                vault.write(Paths.SCHEMA, VaultData.LEGACY_FORMAT);
+                vault.write(Paths.BACKLOG, vault.read(Paths.BACKLOG).replace(",\"planned\":\"" + later + "\"", ""));
+                reopen();
+                repo.refresh(NOW);
+            }
             reopen();
             assertEquals(List.of(later), board().upcoming(task.id()));
             assertEquals(List.of(TODAY), board().upcoming(fallback.id()));
@@ -1339,7 +1452,7 @@ public final class TrackRepositoryTest {
         assertTrue(repaired.searchLinks(hidden.title(), planned.id(), Set.of()).isEmpty());
     }
 
-    @Test public void scheduledOrderFollowsFirstPlanAndColorsFollowEachPlanDate() throws Exception {
+    @Test public void scheduledOrderFollowsBacklogWithinEachDayAndColorsFollowEachPlanDate() throws Exception {
         var due = TODAY.plusDays(12);
         var task = create("Событие", Task.NO_LOCATION, due);
         var other = create("Другая");
@@ -1351,7 +1464,7 @@ public final class TrackRepositoryTest {
         repo.schedule(other.id(), first, true, NOW);
         repo.schedule(urgent.id(), due.minusDays(7), true, NOW);
         reopen();
-        assertEquals(List.of(task.id(), other.id(), urgent.id(), event.id()), ids(board().searchBacklog("", Set.of(), true)));
+        assertEquals(List.of(other.id(), task.id(), urgent.id(), event.id()), ids(board().searchBacklog("", Set.of(), true)));
         assertEquals(new CalendarCounts.DayCounts(2, 0, 0), calendarCounts(first, TODAY));
         assertEquals(new CalendarCounts.DayCounts(0, 1, 0, 0, 0, false), calendarCounts(due.minusDays(7), TODAY));
         assertEquals(new CalendarCounts.DayCounts(0, 0, 1, 0, 0, false), calendarCounts(due, TODAY));
@@ -1645,6 +1758,40 @@ public final class TrackRepositoryTest {
         reopen();
         assertEquals(Task.NO_LOCATION, repo.task(first.id()).location());
         assertEquals(Task.NO_LOCATION, board().triggers.get(0).location());
+    }
+
+    @Test public void journalRejectsPathsOutsideTrackerBeforeAnyMutation() throws Exception {
+        var journal = new Journal(vault, vault);
+        vault.written.clear();
+        vault.readFiles.clear();
+        for (String path : List.of("Дневник/заметка.md", "Tracker-old/Планы.md", "Tracker/../заметка.md")) {
+            assertThrows(IOException.class, () -> journal.commit(List.of(
+                    new Journal.Change(Paths.PLANS, null, "Тест"), new Journal.Change(path, "Текст", null))));
+        }
+        assertTrue(vault.readFiles.isEmpty());
+        assertTrue(vault.written.isEmpty());
+        assertNull(vault.payload);
+    }
+
+    @Test public void cleanupResumesAfterInterruptedIndexRepair() throws Exception {
+        var task = create("Обычная задача");
+        String conflict = Paths.ROOT + "/Планы.sync-conflict.md";
+        vault.write(conflict, "Копия");
+        vault.write(Paths.BACKLOG, "Повреждено");
+        vault.failing = Paths.BACKLOG;
+        assertThrows(IOException.class, () -> repo.synchronize(TODAY));
+        assertEquals("Копия", vault.read(conflict));
+        vault.failing = null;
+        reopen();
+        assertNull(vault.read(conflict));
+        assertEquals(task, repo.task(task.id()));
+        assertNull(vault.payload);
+    }
+
+    private static String legacyPlans(Map<LocalDate, List<UUID>> days) {
+        var out = new StringBuilder("# ").append("Планы").append("\n\n");
+        days.forEach((day, ids) -> ids.forEach(id -> out.append("- ").append(day).append(' ').append(id).append('\n')));
+        return out.toString();
     }
 
     private void reopen() throws Exception {

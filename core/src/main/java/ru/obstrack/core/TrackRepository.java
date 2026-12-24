@@ -28,17 +28,14 @@ public final class TrackRepository {
         journal.recover();
         var children = VaultData.trackedChildren(storage, Paths.ROOT);
         if (children == null || children.isEmpty()) initialize();
-        data = VaultData.loadIndexed(storage);
+        data = VaultData.loadIndexed(storage, journal);
         data.compactClosedIndex(journal);
     }
 
     public void synchronize(LocalDate today) throws IOException {
         journal.recover();
         VaultData.synchronize(storage, journal, today);
-        data = VaultData.loadIndexed(storage);
-        var edit = new VaultEdit(data, journal);
-        edit.repairDuplicatePlans(today);
-        edit.commit();
+        data = VaultData.loadIndexed(storage, journal);
     }
 
     public Task task(UUID id) throws IOException {
@@ -58,7 +55,6 @@ public final class TrackRepository {
         var changes = new ArrayList<Journal.Change>();
         changes.add(new Journal.Change(Paths.SCHEMA, null, FORMAT));
         changes.add(new Journal.Change(Paths.BACKLOG, null, BacklogIndex.EMPTY));
-        changes.add(new Journal.Change(Paths.PLANS, null, PlanIndex.write(Map.of())));
         changes.add(new Journal.Change(Paths.CLOSED, null, ClosedIndex.write(Map.of())));
         changes.add(new Journal.Change(Paths.LOCATIONS, null, Markdown.locations(DEFAULT_LOCATIONS)));
         journal.commit(changes, List.of(Paths.TASKS, Paths.DAYS, Paths.TRIGGERS));
@@ -199,7 +195,6 @@ public final class TrackRepository {
         var today = now.toLocalDate();
         var edit = new VaultEdit(data, journal);
         edit.deletePlansBefore(today);
-        edit.repairDuplicatePlans(today);
         int cancelled = 0;
         int added = 0;
         boolean moreExpired = false;

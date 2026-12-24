@@ -43,11 +43,11 @@ public final class Board {
         for (UUID id : backlog) titles.put(id, normalize(openIndex.get(id).title()));
         data.closedIndex.forEach((id, entry) -> titles.put(id, normalize(entry.title())));
         upcoming = new LinkedHashMap<>();
-        data.plans.forEach((date, ids) -> {
-            if (!date.isBefore(today))
-                ids.forEach(id -> upcoming.computeIfAbsent(id, key -> new ArrayList<>()).add(date));
-        });
-        upcoming.replaceAll((id, dates) -> List.copyOf(dates));
+        // Stable date sort retains backlog order within a day, independent of План.md.
+        backlog.stream().map(openIndex::get)
+                .filter(entry -> entry.planned() != null && !entry.planned().isBefore(today))
+                .sorted(Comparator.comparing(BacklogIndex.Entry::planned))
+                .forEach(entry -> upcoming.put(entry.id(), List.of(entry.planned())));
     }
 
     public LocalDate today() { return today; }
@@ -105,7 +105,6 @@ public final class Board {
     public List<Card> searchBacklog(String query, Set<String> places, boolean scheduledOnly) {
         String key = normalize(query.strip());
         if (scheduledOnly) {
-            // First occurrence wins, in date order and then in each day's manual order.
             return upcoming.keySet().stream().filter(openIndex::containsKey)
                     .filter(id -> places.isEmpty() || places.contains(openIndex.get(id).location()))
                     .filter(id -> rank(titles.get(id), key) >= 0)

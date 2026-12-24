@@ -17,7 +17,7 @@ final class VaultEdit {
     private final Map<UUID, Task> changed = new LinkedHashMap<>();
     private final Map<UUID, Trigger> triggers = new LinkedHashMap<>();
     private final Map<LocalDate, List<UUID>> plans = new LinkedHashMap<>();
-    private final java.util.Set<LocalDate> expiredPlans = new java.util.HashSet<>();
+    private final Map<UUID, LocalDate> dateChanges = new HashMap<>();
     private final Map<LocalDate, List<ResultsIndex.Entry>> results = new LinkedHashMap<>();
     private final List<Journal.Change> writes = new ArrayList<>();
     private List<UUID> backlog;
@@ -50,7 +50,11 @@ final class VaultEdit {
 
         boolean wasOpen = old != null && old.status() == Task.Status.OPEN;
         boolean isOpen = updated.status() == Task.Status.OPEN;
-        if (wasOpen && !isOpen) backlog().remove(updated.id());
+        if (wasOpen && !isOpen) {
+            backlog().remove(updated.id());
+            LocalDate day = data.openIndex.get(updated.id()).planned();
+            if (day != null && !dateChanges.containsKey(updated.id())) schedule(updated.id(), day, false);
+        }
         if (!wasOpen && isOpen) backlog().add(0, updated.id());
         LocalDate oldDate = old == null ? null : old.closedOn();
         LocalDate newDate = updated.closedOn();
@@ -61,68 +65,42 @@ final class VaultEdit {
             var summary = ResultsIndex.Entry.from(updated);
             if (!summary.equals(ResultsIndex.Entry.from(old))) replaceDayResult(newDate, summary);
         }
-        if (isOpen && !Objects.equals(BacklogIndex.Entry.from(updated), data.openIndex.get(updated.id()))) backlog();
+        if (isOpen && !Objects.equals(openEntry(updated.id()), data.openIndex.get(updated.id()))) backlog();
         trackHistory(old, updated);
     }
 
-    boolean schedule(UUID id, LocalDate date, boolean add) {
-        List<UUID> list = list(plans, data.plans, date);
-        if (!add) return list.remove(id);
-        if (list.contains(id)) return false;
-        return list.add(id);
+    private List<UUID> editablePlan(LocalDate day) throws IOException {
+        if (!plans.containsKey(day)) data.readPlan(day);
+        return list(plans, data.plans, day);
     }
 
-    LocalDate replacePlan(UUID id, LocalDate today, LocalDate target) {
-        LocalDate previous = null;
-        for (var entry : data.plans.entrySet()) {
-            LocalDate day = entry.getKey();
-            if (day.isBefore(today) || !entry.getValue().contains(id)) continue;
-            if (previous == null) previous = day;
-            if (!day.equals(target)) schedule(id, day, false);
-        }
-        if (target != null && !data.plans.getOrDefault(target, List.of()).contains(id))
-            schedule(id, target, true);
-        return previous;
+    void schedule(UUID id, LocalDate date, boolean add) throws IOException {
+        List<UUID> ids = editablePlan(date);
+        if (add) {
+            if (ids.contains(id)) return;
+            ids.add(id);
+        } else if (!ids.remove(id)) return;
+        dateChanges.put(id, add ? date : null);
+        backlog();
     }
 
-    // Older versions could add another date from the scheduled search results.
-    void repairDuplicatePlans(LocalDate today) throws IOException {
-        var first = new HashMap<UUID, LocalDate>();
-        var duplicates = new HashMap<UUID, List<LocalDate>>();
-        data.plans.forEach((date, ids) -> {
-            if (date.isBefore(today)) return;
-            for (UUID id : ids) {
-                LocalDate previous = first.putIfAbsent(id, date);
-                if (previous != null && !previous.equals(date))
-                    duplicates.computeIfAbsent(id, key -> new ArrayList<>(List.of(previous))).add(date);
-            }
-        });
-        for (var entry : duplicates.entrySet()) {
-            UUID id = entry.getKey();
-            var dates = entry.getValue();
-            LocalDate keep = lastPlannedDate(data.loadTask(id), dates);
-            for (LocalDate day : dates)
-                if (!day.equals(keep)) schedule(id, day, false);
-        }
-    }
-
-    private static LocalDate lastPlannedDate(Task task, List<LocalDate> dates) {
-        for (var comment : task.comments()) {
-            if (!comment.text().startsWith("Дата плана изменена\nБыло:\n")) continue;
-            for (LocalDate day : dates)
-                if (comment.text().endsWith("\nСтало:\n" + day)) return day;
-            break;
-        }
-        return dates.get(0);
+    LocalDate replacePlan(UUID id, LocalDate today, LocalDate target) throws IOException {
+        var entry = data.openIndex.get(id);
+        LocalDate previous = entry == null ? null : entry.planned();
+        if (Objects.equals(previous, target)) return previous;
+        if (previous != null) schedule(id, previous, false);
+        if (target != null) schedule(id, target, true);
+        return previous != null && previous.isBefore(today) ? null : previous;
     }
 
     void deletePlansBefore(LocalDate today) throws IOException {
-        for (LocalDate day : data.plans.keySet()) {
-            if (day.isBefore(today)) {
-                data.readExpiredPlan(day);
-                expiredPlans.add(day);
-                plans.put(day, List.of());
-            }
+        for (var entry : data.plans.entrySet()) {
+            LocalDate day = entry.getKey();
+            if (!day.isBefore(today)) continue;
+            data.readExpiredPlan(day);
+            plans.put(day, List.of());
+            for (UUID id : entry.getValue()) dateChanges.put(id, null);
+            backlog();
         }
     }
 
@@ -137,8 +115,8 @@ final class VaultEdit {
         if (!entries.isEmpty()) results.put(date, entries.stream().map(ResultsIndex.Entry::refreshAlias).toList());
     }
 
-    void move(UUID id, UUID target, LocalDate date) {
-        var list = date == null ? backlog() : list(plans, data.plans, date);
+    void move(UUID id, UUID target, LocalDate date) throws IOException {
+        var list = date == null ? backlog() : editablePlan(date);
         int source = list.indexOf(id);
         int destination = target == null ? 0 : list.indexOf(target);
         if (source < 0 || destination < 0 || source == destination) return;
@@ -212,13 +190,6 @@ final class VaultEdit {
             for (var ids : task.links().values())
                 for (UUID id : ids)
                     if (!changed.containsKey(id)) data.loadUnindexedTask(id);
-        for (LocalDate day : plans.keySet())
-            if (!expiredPlans.contains(day)) data.readPlan(day);
-        if (!plans.isEmpty()) {
-            var index = new java.util.TreeMap<>(data.plans);
-            update(index, plans);
-            write(Paths.PLANS, PlanIndex.write(index));
-        }
         var closedIndex = updatedClosedIndex();
         if (closedIndex != null) write(Paths.CLOSED, ClosedIndex.write(closedIndex));
         histories.forEach((id, entries) -> write(Paths.triggerHistory(id), TriggerHistory.write(entries)));
@@ -233,7 +204,7 @@ final class VaultEdit {
         journal.commit(writes);
         data.tasks.putAll(changed);
         for (Task task : changed.values()) {
-            var entry = BacklogIndex.Entry.from(task);
+            var entry = openEntry(task.id());
             if (entry == null) data.openIndex.remove(task.id());
             else data.openIndex.put(task.id(), entry);
         }
@@ -243,6 +214,8 @@ final class VaultEdit {
             if (value == null) data.triggers.remove(id);
             else data.triggers.put(id, value);
         });
+        for (UUID id : dateChanges.keySet())
+            if (!changed.containsKey(id)) data.openIndex.put(id, openEntry(id));
         if (backlog != null) data.backlog = List.copyOf(backlog);
         if (locations != null) data.locations = locations;
         update(data.plans, plans);
@@ -315,7 +288,11 @@ final class VaultEdit {
 
     private BacklogIndex.Entry openEntry(UUID id) {
         Task updated = changed.get(id);
-        return updated == null ? data.openIndex.get(id) : BacklogIndex.Entry.from(updated);
+        var old = data.openIndex.get(id);
+        var entry = updated == null ? old : BacklogIndex.Entry.from(updated);
+        if (entry == null) return null;
+        var date = dateChanges.getOrDefault(id, old == null ? null : old.planned());
+        return Objects.equals(date, entry.planned()) ? entry : entry.withPlan(date);
     }
 
     private Task withEditHistory(Task old, Task updated, OffsetDateTime now) throws IOException {

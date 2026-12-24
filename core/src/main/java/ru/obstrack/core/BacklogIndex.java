@@ -17,20 +17,24 @@ final class BacklogIndex {
     private static final String METADATA = " <!-- obstrack: ";
     private static final Gson JSON = new Gson();
 
-    record Entry(UUID id, String title, LocalDate due, String location, UUID trigger, Boolean indexOnClose) {
+    record Entry(UUID id, String title, LocalDate due, String location, UUID trigger, Boolean indexOnClose, LocalDate planned) {
         static Entry from(Task task) {
-            return from(task, task.indexOnClose());
+            return from(task, task.indexOnClose(), null);
         }
 
-        private static Entry from(Task task, Boolean indexOnClose) {
+        Entry withPlan(LocalDate date) {
+            return new Entry(id, title, due, location, trigger, indexOnClose, date);
+        }
+
+        private static Entry from(Task task, Boolean indexOnClose, LocalDate planned) {
             return task.status() == Task.Status.OPEN
-                    ? new Entry(task.id(), task.title(), task.due(), task.location(), task.trigger(), indexOnClose)
+                    ? new Entry(task.id(), task.title(), task.due(), task.location(), task.trigger(), indexOnClose, planned)
                     : null;
         }
 
         boolean matches(Task task) {
             // Older indexes do not include the search setting.
-            return equals(indexOnClose == null ? from(task, null) : from(task));
+            return equals(from(task, indexOnClose == null ? null : task.indexOnClose(), planned));
         }
 
         boolean deadlinePassed(LocalDate today) { return due != null && today.isAfter(due); }
@@ -44,6 +48,7 @@ final class BacklogIndex {
             Entry entry = lookup.apply(id);
             var fields = new JsonObject();
             fields.addProperty("title", entry.title());
+            if (entry.planned() != null) fields.addProperty("planned", entry.planned().toString());
             if (entry.due() != null) fields.addProperty("due", entry.due().toString());
             if (!entry.location().equals(Task.NO_LOCATION)) fields.addProperty("location", entry.location());
             if (entry.trigger() != null) fields.addProperty("trigger", entry.trigger().toString());
@@ -66,12 +71,12 @@ final class BacklogIndex {
                     .getAsJsonObject();
             String title = fields.get("title").getAsString();
             var due = fields.has("due") ? LocalDate.parse(fields.get("due").getAsString()) : null;
-            var after = fields.has("after") ? LocalDate.parse(fields.get("after").getAsString()) : null;
+            var planned = fields.has("planned") ? LocalDate.parse(fields.get("planned").getAsString()) : null;
             var location = fields.has("location") ? Task.normalizeLocation(fields.get("location").getAsString()) : Task.NO_LOCATION;
             var trigger = fields.has("trigger") ? UUID.fromString(fields.get("trigger").getAsString()) : null;
             Boolean indexOnClose = fields.has("index_on_close") ? fields.get("index_on_close").getAsBoolean() : null;
             if (!wiki.equals(Markdown.wiki(id, title))
-                    || result.putIfAbsent(id, new Entry(id, title, due, location, trigger, indexOnClose)) != null)
+                    || result.putIfAbsent(id, new Entry(id, title, due, location, trigger, indexOnClose, planned)) != null)
                 throw new IllegalArgumentException("Некорректная запись об открытой задаче: " + id);
         }
         return result;

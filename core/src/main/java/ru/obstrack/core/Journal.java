@@ -37,6 +37,7 @@ public final class Journal {
         String value = buffer.read();
         if (value == null) return false;
         Pending pending = decode(value);
+        validateScope(pending);
         int progress = buffer.progress();
         if (progress < 0 || progress > 2 * pending.changes.size())
             throw new IOException("Повреждён указатель журнала восстановления");
@@ -57,8 +58,9 @@ public final class Journal {
     void commit(List<Change> changes, List<String> directories, List<String> emptyDirectories) throws IOException {
         if (changes.isEmpty() && directories.isEmpty() && emptyDirectories.isEmpty()) return;
         if (buffer.read() != null) throw new IOException("Сначала восстановите незавершённую запись");
-        for (var change : changes) requireBefore(change, storage.read(change.path));
-        var pending = new Pending(List.copyOf(changes), directories, List.copyOf(emptyDirectories));
+        var pending = new Pending(List.copyOf(changes), List.copyOf(directories), List.copyOf(emptyDirectories));
+        validateScope(pending);
+        for (var change : pending.changes) requireBefore(change, storage.read(change.path));
         buffer.progress(0);
         buffer.save(encode(pending));
         apply(pending, 0, false);
@@ -69,6 +71,18 @@ public final class Journal {
     }
 
     void commit(List<Change> changes) throws IOException { commit(changes, List.of()); }
+
+    private static void validateScope(Pending pending) throws IOException {
+        for (var change : pending.changes) requireTrackerPath(change.path);
+        for (String folder : pending.directories) requireTrackerPath(folder);
+        for (String folder : pending.emptyDirectories) requireTrackerPath(folder);
+    }
+
+    private static void requireTrackerPath(String path) throws IOException {
+        if (!path.startsWith(Paths.ROOT + "/") || path.contains("/../") || path.endsWith("/..")
+                || path.contains("/./") || path.endsWith("/.") || path.contains("//") || path.endsWith("/"))
+            throw new IOException("Недопустимый путь в журнале Tracker: " + path);
+    }
 
     private void apply(Pending pending, int next, boolean writing) throws IOException {
         for (String folder : pending.directories) storage.mkdirs(folder);
@@ -85,15 +99,18 @@ public final class Journal {
             }
             buffer.progress(2 * i + 2);
         }
-        pruneChronicle(pending);
+        pruneEmptyDirectories(pending);
         buffer.clear();
     }
 
-    private void pruneChronicle(Pending pending) throws IOException {
+    private void pruneEmptyDirectories(Pending pending) throws IOException {
         // Check descendants first so that removing a day can free up its parents.
         var candidates = new TreeSet<String>(Comparator.comparingInt(String::length).reversed()
                 .thenComparing(Comparator.naturalOrder()));
-        for (String folder : pending.emptyDirectories) addChronicleParents(candidates, folder);
+        for (String folder : pending.emptyDirectories) {
+            if (folder.equals(Paths.ARCHIVE)) candidates.add(folder);
+            else addChronicleParents(candidates, folder);
+        }
         for (Change change : pending.changes)
             if (change.after == null && change.path.startsWith(Paths.DAYS + "/"))
                 addChronicleParents(candidates, Paths.parent(change.path));

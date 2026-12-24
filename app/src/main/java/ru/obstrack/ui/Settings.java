@@ -26,7 +26,14 @@ public final class Settings {
 
         Form.add(form.body, Ui.action(context, folder == null ? "Выбрать хранилище Obsidian"
                 : "Хранилище · " + folder, pick));
-        if (folder != null) Form.add(form.body, Ui.action(context, "Синхронизация", synchronize));
+        if (folder != null) {
+            Form.add(form.body, Ui.action(context, "Синхронизация", synchronize));
+            var warning = Ui.label(context, "Перед синхронизацией разберите конфликты Syncthing. "
+                    + "Внутри Tracker будут удалены все файлы с sync-conflict в имени и устаревшие индексы.", 13);
+            warning.setTextColor(Ui.SECONDARY);
+            Ui.pad(warning, 8, 0);
+            Form.add(form.body, warning);
+        }
         if (board == null) return form.root;
 
         var places = Ui.row(context);

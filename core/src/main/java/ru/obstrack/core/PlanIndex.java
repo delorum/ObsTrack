@@ -7,6 +7,7 @@ import java.util.Map;
 import java.util.TreeMap;
 import java.util.UUID;
 
+/** Read-only importer for format 1. */
 final class PlanIndex {
     private static final String HEADING = "Планы";
 
@@ -24,11 +25,5 @@ final class PlanIndex {
         }
         days.replaceAll((day, ids) -> List.copyOf(ids));
         return days;
-    }
-
-    static String write(Map<LocalDate, List<UUID>> days) {
-        var out = new StringBuilder("# ").append(HEADING).append("\n\n");
-        days.forEach((day, ids) -> ids.forEach(id -> out.append("- ").append(day).append(' ').append(id).append('\n')));
-        return out.toString();
     }
 }
