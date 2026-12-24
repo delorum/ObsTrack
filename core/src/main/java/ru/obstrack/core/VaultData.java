@@ -35,6 +35,7 @@ final class VaultData {
     final Map<UUID, List<TriggerHistory.Entry>> histories = new HashMap<>();
     private final Storage store;
     private List<String> obsolete;
+    private final List<String> skipped = new ArrayList<>();
     private boolean legacy;
 
     private VaultData(Storage store) { this.store = store; }
@@ -232,15 +233,15 @@ final class VaultData {
         return new IOException(error.getMessage() + ". Откройте настройки и нажмите «Синхронизация».", error);
     }
 
-    static void synchronize(Storage store, Journal journal, LocalDate today) throws IOException {
+    static List<String> synchronize(Storage store, Journal journal, LocalDate today) throws IOException {
         var data = new VaultData(store);
         data.obsolete = new ArrayList<>();
         var root = data.children(store, Paths.ROOT);
         var known = java.util.Set.of("Задачи", "Триггеры", "Хроника", "Формат.md", "Местоположения.md",
                 "Бэклог.md", "Завершенные.md", "Планы.md", "Состояние триггеров.md", "Архив повторов",
                 "История триггеров");
-        for (String child : root.keySet())
-            if (!known.contains(child)) throw invalid(Paths.ROOT + "/" + child, "неизвестный файл или папка");
+        for (var child : root.entrySet())
+            if (!known.contains(child.getKey())) data.skip(Paths.ROOT + "/" + child.getKey(), child.getValue());
         data.loadSettings();
         var relocated = data.loadAllTasks(store);
         data.loadTriggers(store);
@@ -251,15 +252,28 @@ final class VaultData {
             if (root.get(path.substring(Paths.ROOT.length() + 1)) == Storage.Kind.FILE) data.obsolete.add(path);
         for (var child : data.optionalChildren(store, Paths.ARCHIVE).entrySet()) {
             String path = Paths.ARCHIVE + "/" + child.getKey();
-            noteId(path, child);
-            data.obsolete.add(path);
+            if (data.noteId(path, child) != null) data.obsolete.add(path);
         }
         if (root.containsKey("Архив повторов")) emptyChronicle.add(Paths.ARCHIVE);
         for (var child : data.optionalChildren(store, Paths.TRIGGER_HISTORY).entrySet()) {
             String path = Paths.TRIGGER_HISTORY + "/" + child.getKey();
-            if (!data.triggers.containsKey(noteId(path, child))) data.obsolete.add(path);
+            UUID id = data.noteId(path, child);
+            if (id != null && !data.triggers.containsKey(id)) data.obsolete.add(path);
         }
         data.repairIndexes(journal, emptyChronicle, relocated, resultOrder);
+        return data.skipped.stream().sorted().toList();
+    }
+
+    // Only manual sync lists foreign folders, so conflict copies there follow the same cleanup rule.
+    private void skip(String path, Storage.Kind kind) throws IOException {
+        if (obsolete == null) return;
+        if (kind == Storage.Kind.FILE) {
+            skipped.add(path);
+            return;
+        }
+        var entries = children(store, path);
+        if (entries.isEmpty()) skipped.add(path + "/");
+        for (var child : entries.entrySet()) skip(path + "/" + child.getKey(), child.getValue());
     }
 
     private void repairIndexes(Journal journal, List<String> emptyChronicle, List<Task> relocated,
@@ -444,11 +458,14 @@ final class VaultData {
         var relocated = new ArrayList<Task>();
         for (var bucket : optionalChildren(store, Paths.TASKS).entrySet()) {
             String base = Paths.TASKS + "/" + bucket.getKey();
-            if (bucket.getValue() != Storage.Kind.DIRECTORY || !TASK_BUCKET.matcher(bucket.getKey()).matches())
-                throw invalid(base, "ожидается папка задач");
+            if (bucket.getValue() != Storage.Kind.DIRECTORY || !TASK_BUCKET.matcher(bucket.getKey()).matches()) {
+                skip(base, bucket.getValue());
+                continue;
+            }
             for (var child : children(store, base).entrySet()) {
                 String path = base + "/" + child.getKey();
                 UUID id = noteId(path, child);
+                if (id == null) continue;
                 Task original = file(store, path, text -> Markdown.task(id, text));
                 if (!path.equals(Paths.task(original))) throw invalid(path, "неверный путь задачи");
                 Task task = withKnownLocation(original, path);
@@ -474,6 +491,7 @@ final class VaultData {
         for (var child : optionalChildren(store, Paths.TRIGGERS).entrySet()) {
             String path = Paths.TRIGGERS + "/" + child.getKey();
             UUID id = noteId(path, child);
+            if (id == null) continue;
             Trigger trigger = file(store, path, text -> Markdown.trigger(id, text));
             if (!knowsLocation(trigger.location())) throw invalid(path, "неизвестное местоположение");
             triggers.put(id, trigger);
@@ -488,14 +506,16 @@ final class VaultData {
         for (var child : entries.entrySet()) {
             String name = child.getKey();
             String path = parent + "/" + name;
-            if (child.getValue() != Storage.Kind.DIRECTORY) throw invalid(path, "ожидается папка хроники");
+            if (child.getValue() != Storage.Kind.DIRECTORY
+                    || !(level < parts.length ? name.matches(parts[level]) : DATE.matcher(name).matches())) {
+                skip(path, child.getValue());
+                continue;
+            }
             if (level < parts.length) {
-                if (!name.matches(parts[level])) throw invalid(path, "неверное имя папки хроники");
                 loadDays(store, path, level + 1, today, emptyChronicle, resultOrder);
             } else {
                 LocalDate date;
                 try {
-                    if (!DATE.matcher(name).matches()) throw new IllegalArgumentException(name);
                     date = LocalDate.parse(name);
                 } catch (RuntimeException e) {
                     throw invalid(path, "неверная дата");
@@ -512,29 +532,33 @@ final class VaultData {
         if (entries.isEmpty()) emptyChronicle.add(parent);
         for (var child : entries.entrySet()) {
             String path = parent + "/" + child.getKey();
-            if (child.getValue() != Storage.Kind.FILE) throw invalid(path, "ожидается Markdown-файл");
+            if (child.getValue() != Storage.Kind.FILE) {
+                skip(path, child.getValue());
+                continue;
+            }
             switch (child.getKey()) {
                 case "План.md" -> {
                     if (date.isBefore(today)) plans.put(date, file(store, path, text -> List.<UUID>of()));
                     else plans.put(date, file(store, path, text -> Markdown.index(text, PLAN_HEADING)));
                 }
                 case "Итоги.md" -> resultOrder.put(date, file(store, path, text -> tryIndex(text, ResultsIndex::link)));
-                default -> throw invalid(path, "неизвестный файл");
+                default -> skip(path, child.getValue());
             }
         }
     }
 
-    private static UUID noteId(String path, Map.Entry<String, Storage.Kind> child) throws IOException {
+    private UUID noteId(String path, Map.Entry<String, Storage.Kind> child) throws IOException {
         String name = child.getKey();
-        try {
-            if (child.getValue() != Storage.Kind.FILE || !name.endsWith(".md"))
-                throw new IllegalArgumentException();
-            UUID id = UUID.fromString(name.substring(0, name.length() - 3));
-            if (!name.equals(id + ".md")) throw new IllegalArgumentException();
-            return id;
-        } catch (IllegalArgumentException e) {
-            throw invalid(path, "ожидается Markdown-файл с UUID");
+        if (child.getValue() == Storage.Kind.FILE && name.length() == 39 && name.endsWith(".md")) {
+            try {
+                UUID id = UUID.fromString(name.substring(0, 36));
+                if (name.equals(id + ".md")) return id;
+            } catch (IllegalArgumentException ignored) {
+                // A user note can have the same filename length as a task.
+            }
         }
+        skip(path, child.getValue());
+        return null;
     }
 
     static Map<String, Storage.Kind> trackedChildren(Storage store, String path) throws IOException {

@@ -32,10 +32,11 @@ public final class TrackRepository {
         data.compactClosedIndex(journal);
     }
 
-    public void synchronize(LocalDate today) throws IOException {
+    public List<String> synchronize(LocalDate today) throws IOException {
         journal.recover();
-        VaultData.synchronize(storage, journal, today);
+        var skipped = VaultData.synchronize(storage, journal, today);
         data = VaultData.loadIndexed(storage, journal);
+        return skipped;
     }
 
     public Task task(UUID id) throws IOException {

@@ -813,14 +813,14 @@ public final class TrackRepositoryTest {
         assertEquals(new CalendarCounts.DayCounts(0, 0, 1), calendarCounts(TODAY, TODAY));
     }
 
-    @Test public void initialVaultStartsWithoutTriggersAndRejectsForeignFiles() throws Exception {
+    @Test public void initialVaultStartsWithoutTriggersAndReportsForeignFiles() throws Exception {
         assertTrue(board().triggers.isEmpty());
         assertTrue(vault.children(Paths.TRIGGERS).isEmpty());
         assertEquals(new TrackRepository.Refresh(0, 0), repo.refresh(NOW));
         assertTrue(board().searchBacklog("", Set.of(), false).isEmpty());
         vault.write("Tracker/чужая заметка.md", "Содержимое");
         reopen();
-        assertThrows(IOException.class, () -> repo.synchronize(TODAY));
+        assertEquals(List.of("Tracker/чужая заметка.md"), repo.synchronize(TODAY));
         assertEquals("Содержимое", vault.read("Tracker/чужая заметка.md"));
     }
 
@@ -855,14 +855,12 @@ public final class TrackRepositoryTest {
         vault.write(Paths.DAYS + "/посторонний файл.md", "Посторонний файл");
         reopen();
         repo.refresh(NOW);
-        assertThrows(IOException.class, () -> repo.synchronize(TODAY));
         for (String file : copies) assertNotNull(vault.read(file));
-        assertEquals("Посторонний файл", vault.read(Paths.DAYS + "/посторонний файл.md"));
-        vault.delete(Paths.DAYS + "/посторонний файл.md");
         vault.listedDirectories.clear();
         vault.written.clear();
         vault.readFiles.clear();
-        repo.synchronize(TODAY);
+        assertEquals(List.of(Paths.DAYS + "/посторонний файл.md"), repo.synchronize(TODAY));
+        assertEquals("Посторонний файл", vault.read(Paths.DAYS + "/посторонний файл.md"));
         assertTrue(vault.listedDirectories.stream().allMatch(path -> path.equals("Tracker") || path.startsWith("Tracker/")));
         assertTrue(vault.written.stream().allMatch(path -> path.startsWith("Tracker/")));
         assertTrue(vault.readFiles.stream().allMatch(path -> path.startsWith("Tracker/")));
@@ -871,6 +869,45 @@ public final class TrackRepositoryTest {
         assertEquals("Личная заметка", vault.read(outside));
         assertEquals("Не трогать", vault.read("Tracker-old/Планы.md"));
         assertEquals(original, repo.task(original.id()));
+    }
+
+    @Test public void foreignFilesSurviveIndexRepairAndAppearInTheReport() throws Exception {
+        var task = create("В плане");
+        repo.schedule(task.id(), TODAY, true, NOW);
+        var notes = List.of(Paths.ROOT + "/фото.png", Paths.TASKS + "/заметка.md",
+                Paths.parent(Paths.task(task)) + "/список.md", Paths.TRIGGERS + "/пояснения.md",
+                Paths.TRIGGER_HISTORY + "/описание.md", Paths.ARCHIVE + "/моё.md",
+                Paths.day(TODAY) + "/заметка.md", Paths.DAYS + "/другое/данные.txt",
+                Paths.ROOT + "/папка/вложенная/файл.md");
+        for (String path : notes) vault.write(path, "Моя заметка");
+        String copy = Paths.ROOT + "/папка/вложенная/тест.sync-conflict.md";
+        vault.write(copy, "Копия");
+        vault.listedDirectories.clear();
+        reopen();
+        assertFalse(vault.listedDirectories.contains(Paths.ROOT + "/папка"));
+        vault.write(Paths.BACKLOG, "Неполный индекс");
+        vault.readFiles.clear();
+        assertEquals(notes.stream().sorted().toList(), repo.synchronize(TODAY));
+        assertTrue(notes.stream().noneMatch(vault.readFiles::contains));
+        assertNull(vault.read(copy));
+        for (String path : notes) assertEquals("Моя заметка", vault.read(path));
+        assertEquals(List.of(TODAY), board().upcoming(task.id()));
+        reopen();
+        assertEquals(task.title(), repo.task(task.id()).title());
+    }
+
+    @Test public void brokenTaskOrTriggerStillStopsSyncBeforeCleanup() throws Exception {
+        var task = create("Важная задача");
+        String conflict = Paths.ROOT + "/файл.sync-conflict.md";
+        vault.write(conflict, "Копия");
+        for (String path : List.of(Paths.trigger(UUID.randomUUID()), Paths.task(task))) {
+            vault.write(path, "Повреждено");
+            vault.written.clear();
+            assertTrue(assertThrows(IOException.class, () -> repo.synchronize(TODAY)).getMessage().contains(path));
+            assertTrue(vault.written.isEmpty());
+            assertEquals("Копия", vault.read(conflict));
+            vault.delete(path);
+        }
     }
 
     @Test public void changingNotesKeepsMarkdownBodyAndReciprocalLinks() throws Exception {

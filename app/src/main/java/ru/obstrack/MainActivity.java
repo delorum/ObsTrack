@@ -137,8 +137,12 @@ public final class MainActivity extends AppCompatActivity implements BoardScreen
             try {
                 var store = new SafStorage(getContentResolver(), selected);
                 var next = new TrackRepository(store, new RecoveryBuffer(getFilesDir(), selected.toString()));
-                if (synchronize) next.synchronize(now.toLocalDate());
-                else next.open();
+                List<String> skipped;
+                if (synchronize) skipped = next.synchronize(now.toLocalDate());
+                else {
+                    next.open();
+                    skipped = List.of();
+                }
                 int pending = next.pendingExpirations(now.toLocalDate());
                 var changes = pending > EXPIRATION_BATCH ? null : next.refresh(now);
                 var snapshot = next.board(now.toLocalDate());
@@ -158,7 +162,7 @@ public final class MainActivity extends AppCompatActivity implements BoardScreen
                     showBoard();
                     if (changes != null) notifyRefresh(changes);
                     else processExpirations(next, now, pending, 0, 0);
-                    if (synchronize) Toast.makeText(this, "Синхронизация завершена", Toast.LENGTH_SHORT).show();
+                    if (synchronize) showSyncResult(skipped);
                 });
             } catch (Exception error) {
                 runOnUiThread(() -> {
@@ -406,6 +410,17 @@ public final class MainActivity extends AppCompatActivity implements BoardScreen
         String message = changes.cancelled() == 0 ? "" : "Отменено по сроку: " + changes.cancelled();
         if (changes.added() > 0) message += (message.isEmpty() ? "" : " · ") + "Добавлено: " + changes.added();
         Toast.makeText(this, message, Toast.LENGTH_SHORT).show();
+    }
+
+    private void showSyncResult(List<String> skipped) {
+        if (skipped.isEmpty()) {
+            Toast.makeText(this, "Синхронизация завершена", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        new AlertDialog.Builder(this)
+                .setTitle("Синхронизация завершена")
+                .setMessage("Пропущено без изменений: " + skipped.size() + "\n\n" + String.join("\n\n", skipped))
+                .setPositiveButton("ОК", null).show();
     }
 
     private void showError(Throwable error) {
