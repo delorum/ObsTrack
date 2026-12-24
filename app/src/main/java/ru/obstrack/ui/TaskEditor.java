@@ -68,7 +68,7 @@ public final class TaskEditor {
         status = task == null ? Task.Status.OPEN : task.status();
         location = task == null ? Task.NO_LOCATION : task.location();
         due = task == null ? null : task.due();
-        indexOnClose = task == null || task.indexOnClose();
+        indexOnClose = initialIndexOnClose(task);
         closedOn = task == null ? null : task.closedOn();
 
         form = new Form(context, task == null ? "Новая задача" : "Задача", back);
@@ -204,6 +204,10 @@ public final class TaskEditor {
                 .findFirst().orElse(null);
         triggerLink.setText(source == null ? "Триггер удалён" : "Создано из триггера · " + source.title());
         triggerLink.setEnabled(source != null);
+    }
+
+    static boolean initialIndexOnClose(Task task) {
+        return task != null && task.indexOnClose();
     }
 
     private String searchLabel() {
