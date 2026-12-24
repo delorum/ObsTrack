@@ -21,6 +21,7 @@ import com.google.android.material.switchmaterial.SwitchMaterial;
 
 import java.time.LocalDate;
 import java.time.format.DateTimeFormatter;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -47,7 +48,8 @@ public final class BoardScreen implements BoardRows.Actions {
         void settings();
     }
 
-    private static final DateTimeFormatter PLAN_DATE = DateTimeFormatter.ofPattern("dd.MM.yyyy");
+    private static final DateTimeFormatter PLAN_DATE = DateTimeFormatter.ofPattern("dd.MM.yy");
+    private static final List<String> WEEKDAYS = List.of("пн", "вт", "ср", "чт", "пт", "сб", "вс");
     private static final DateTimeFormatter DATE = DateTimeFormatter.ofPattern("EEE, d MMM yyyy", new Locale("ru"));
     private final Context context;
     private final Actions actions;
@@ -180,13 +182,10 @@ public final class BoardScreen implements BoardRows.Actions {
                 if (layout.findLastVisibleItemPosition() >= rows.getItemCount() - 6) {
                     int start = pageSize;
                     int revision = searchRevision;
-                    pageSize += Board.PAGE_SIZE;
                     view.post(() -> {
-                        if (!backlog || revision != searchRevision || rows.getItemCount() != start) return;
-                        var page = new ArrayList<BoardRows.Row>();
-                        for (int i = start; i < Math.min(pageSize, matches.size()); i++)
-                            page.add(row(matches.get(i), searchMode != SearchMode.CLOSED));
-                        rows.append(page);
+                        if (!backlog || revision != searchRevision || pageSize != start) return;
+                        pageSize += Board.PAGE_SIZE;
+                        rows.append(searchRows(start));
                     });
                 }
             }
@@ -221,7 +220,8 @@ public final class BoardScreen implements BoardRows.Actions {
             day = value.today();
             displayMode();
         } else {
-            render();
+            // Moving a task can change group order. Wait for the newly sorted results.
+            if (backlog && searchMode != SearchMode.SCHEDULED) render();
             updateSearch(false);
         }
     }
@@ -343,8 +343,10 @@ public final class BoardScreen implements BoardRows.Actions {
                 if (revision != searchRevision) return;
                 matches = result;
                 searching = false;
+                boolean keepTop = mode == SearchMode.SCHEDULED && !list.canScrollVertically(-1);
                 render();
-                if (resetScroll) list.scrollToPosition(0);
+                if (resetScroll || keepTop)
+                    ((LinearLayoutManager) list.getLayoutManager()).scrollToPositionWithOffset(0, 0);
             });
         }), resetScroll ? 100 : 0);
     }
@@ -353,15 +355,7 @@ public final class BoardScreen implements BoardRows.Actions {
         if (board == null) return;
         var items = new ArrayList<BoardRows.Row>();
         if (backlog) {
-            for (int i = 0; i < Math.min(pageSize, matches.size()); i++) {
-                Card task = board.card(matches.get(i).id());
-                if (task == null) continue;
-                if (searchMode == SearchMode.CLOSED) {
-                    if (board.isIndexedClosed(task.id())) items.add(row(task, false));
-                } else if (board.matchesPlanning(task, searchMode == SearchMode.SCHEDULED)) {
-                    items.add(row(task, true));
-                }
-            }
+            items.addAll(searchRows(0));
             if (items.isEmpty()) items.add(BoardRows.Row.message(
                     searchMode == SearchMode.CLOSED ? "Завершённые задачи не найдены" : "Задач нет"));
         } else {
@@ -379,7 +373,35 @@ public final class BoardScreen implements BoardRows.Actions {
         rows.replace(items);
     }
 
-    static List<String> taskHints(Card task, long daysLeft, LocalDate planned) {
+    static String planHeading(LocalDate date, LocalDate today) {
+        long days = ChronoUnit.DAYS.between(today, date);
+        String distance = days == 0 ? "сегодня" : days == 1 ? "завтра" : "через " + days + " дн.";
+        return date.format(PLAN_DATE) + " " + WEEKDAYS.get(date.getDayOfWeek().getValue() - 1) + " · " + distance;
+    }
+
+    private List<BoardRows.Row> searchRows(int start) {
+        var items = new ArrayList<BoardRows.Row>();
+        boolean scheduled = searchMode == SearchMode.SCHEDULED;
+        // A page can start in the middle of a day. Count only tasks towards the page size.
+        LocalDate previous = scheduled && start > 0 ? board.upcoming(matches.get(start - 1).id()).get(0) : null;
+        for (int i = start; i < Math.min(pageSize, matches.size()); i++) {
+            Card task = board.card(matches.get(i).id());
+            if (task == null) continue;
+            if (searchMode == SearchMode.CLOSED) {
+                if (board.isIndexedClosed(task.id())) items.add(row(task, false));
+            } else if (board.matchesPlanning(task, scheduled)) {
+                if (scheduled) {
+                    LocalDate date = board.upcoming(task.id()).get(0);
+                    if (!date.equals(previous)) items.add(BoardRows.Row.date(planHeading(date, board.today())));
+                    previous = date;
+                }
+                items.add(row(task, true));
+            }
+        }
+        return items;
+    }
+
+    static List<String> taskHints(Card task, long daysLeft) {
         var hints = new ArrayList<String>();
         boolean open = task.status() == Task.Status.OPEN;
         if (!task.location().isEmpty()) hints.add(task.location());
@@ -390,14 +412,13 @@ public final class BoardScreen implements BoardRows.Actions {
                 hints.add("Сделать до: " + task.due());
             }
         }
-        if (open && planned != null) hints.add(planned.format(PLAN_DATE));
         return hints;
     }
 
     private BoardRows.Row row(Card task, boolean withPlans) {
         var dates = withPlans ? board.upcoming(task.id()) : List.<LocalDate>of();
         LocalDate planned = dates.isEmpty() ? null : dates.get(0);
-        var hints = taskHints(task, board.daysLeft(task), planned);
+        var hints = taskHints(task, board.daysLeft(task));
         PlanKind kind = PlanKind.ORDINARY;
         if (task.status() == Task.Status.OPEN) {
             if (!backlog) kind = Board.planKind(day, task.due());

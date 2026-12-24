@@ -26,26 +26,31 @@ public final class BoardScreenTest {
         }
     }
 
-    @Test public void showsLocationAndLongDeadlineInCardHint() {
-        var task = new Card(UUID.randomUUID(), "Дело", Task.Status.OPEN, DUE, "Дача", true, null);
-        assertEquals(List.of("Дача", "До срока: 20 дн."), BoardScreen.taskHints(task, 20, null));
-        assertEquals(List.of("Дача", "Срок сегодня"), BoardScreen.taskHints(task, 0, null));
+    @Test public void planHeadingsShowShortRussianDatesAndCalendarDistance() {
+        assertEquals("27.12.26 вс · сегодня", BoardScreen.planHeading(DUE, DUE));
+        assertEquals("28.12.26 пн · завтра", BoardScreen.planHeading(DUE.plusDays(1), DUE));
+        assertEquals("01.01.27 пт · через 5 дн.", BoardScreen.planHeading(DUE.plusDays(5), DUE));
     }
 
-    @Test public void scheduledHintsShowBareDateAndOmitEmptyLocation() {
+    @Test public void showsLocationAndLongDeadlineInCardHint() {
+        var task = new Card(UUID.randomUUID(), "Дело", Task.Status.OPEN, DUE, "Дача", true, null);
+        assertEquals(List.of("Дача", "До срока: 20 дн."), BoardScreen.taskHints(task, 20));
+        assertEquals(List.of("Дача", "Срок сегодня"), BoardScreen.taskHints(task, 0));
+    }
+
+    @Test public void taskHintsOmitGroupDateAndEmptyLocation() {
         var task = new Card(UUID.randomUUID(), "Дело", Task.Status.OPEN, DUE, Task.NO_LOCATION, false, null);
-        assertEquals(List.of("До срока: 3 дн.", "26.12.2026"), BoardScreen.taskHints(task, 3, DUE.minusDays(1)));
+        assertEquals(List.of("До срока: 3 дн."), BoardScreen.taskHints(task, 3));
         var plain = new Card(UUID.randomUUID(), "Дело", Task.Status.OPEN, null, Task.NO_LOCATION, false, null);
-        assertEquals(List.of("27.12.2026"), BoardScreen.taskHints(plain, Long.MAX_VALUE, DUE));
-        assertEquals(List.of(), BoardScreen.taskHints(plain, Long.MAX_VALUE, null));
+        assertEquals(List.of(), BoardScreen.taskHints(plain, Long.MAX_VALUE));
     }
 
     @Test public void closedHintsKeepDetailsAndOmitStatus() {
         for (var status : List.of(Task.Status.DONE, Task.Status.CANCELLED)) {
             var task = new Card(UUID.randomUUID(), "Дело", status, DUE, "Работа", false, null);
-            assertEquals(List.of("Работа", "Сделать до: 2026-12-27"), BoardScreen.taskHints(task, -1, null));
+            assertEquals(List.of("Работа", "Сделать до: 2026-12-27"), BoardScreen.taskHints(task, -1));
             var plain = new Card(UUID.randomUUID(), "Дело", status, null, Task.NO_LOCATION, false, null);
-            assertEquals(List.of(), BoardScreen.taskHints(plain, Long.MAX_VALUE, null));
+            assertEquals(List.of(), BoardScreen.taskHints(plain, Long.MAX_VALUE));
         }
     }
 }

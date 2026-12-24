@@ -36,7 +36,8 @@ final class BoardRows extends RecyclerView.Adapter<BoardRows.Holder> {
         }
         static Row heading(String title, boolean closedExpanded) { return new Row(null, title, PlanKind.ORDINARY, closedExpanded, false, false, 1); }
         static Row message(String title) { return new Row(null, title, PlanKind.ORDINARY, false, false, false, 2); }
-        Object key() { return task == null ? type : task.id(); }
+        static Row date(String title) { return new Row(null, title, PlanKind.ORDINARY, false, false, false, 3); }
+        Object key() { return type == 3 ? label : task == null ? type : task.id(); }
     }
 
     private final Actions actions;
@@ -108,6 +109,12 @@ final class BoardRows extends RecyclerView.Adapter<BoardRows.Holder> {
                     closedToggle = Ui.icon(context, R.drawable.ic_right, "Показать завершённые задачи", actions::toggleClosed);
                     Ui.icon(container, closedToggle);
                     Ui.add(container, title, 0, Ui.WRAP, 1);
+                } else if (type == 3) {
+                    title.setTextColor(Ui.ACCENT);
+                    title.setTypeface(null, Typeface.BOLD);
+                    title.setAccessibilityHeading(true);
+                    Ui.pad(title, 12, 2);
+                    container.addView(title);
                 } else {
                     Ui.pad(title, 8, 8);
                     container.addView(title);
