@@ -881,9 +881,10 @@ public final class TrackRepositoryTest {
         var tomorrow = TODAY.plusDays(1);
         repo.schedule(one.id(), TODAY, true, NOW);
         repo.schedule(two.id(), TODAY, true, NOW);
-        repo.schedule(one.id(), tomorrow, true, NOW);
         repo.move(two.id(), one.id(), TODAY);
         assertEquals(List.of(two.id(), one.id()), ids(board().planned(TODAY)));
+        repo.schedule(one.id(), tomorrow, true, NOW);
+        assertEquals(List.of(two.id()), ids(board().planned(TODAY)));
         assertEquals(List.of(one.id()), ids(board().planned(tomorrow)));
         assertEquals(List.of(), board().planned(TODAY.plusDays(2)));
         repo.status(one.id(), Task.Status.DONE, tomorrow, NOW);
@@ -900,8 +901,8 @@ public final class TrackRepositoryTest {
         repo.status(one.id(), Task.Status.OPEN, null, NOW.plusMinutes(2));
         reopen();
         assertEquals(List.of(), closed(TODAY));
-        assertEquals(List.of(two.id(), one.id()), ids(board().planned(TODAY)));
-        assertEquals(List.of(TODAY, tomorrow), board().upcoming(one.id()));
+        assertEquals(List.of(two.id()), ids(board().planned(TODAY)));
+        assertEquals(List.of(tomorrow), board().upcoming(one.id()));
     }
 
     @Test public void backlogCombinesPrefixFuzzyPlaceDateAndUrgency() throws Exception {
@@ -965,12 +966,10 @@ public final class TrackRepositoryTest {
         assertEquals(List.of(TODAY), board().upcoming(task.id()));
     }
 
-    @Test public void rescheduleMovesOnlyTheSelectedPlanAndHonorsDeadline() throws Exception {
+    @Test public void rescheduleReplacesThePlanAndHonorsDeadline() throws Exception {
         LocalDate target = TODAY.plusDays(2);
-        LocalDate other = TODAY.plusDays(1);
         Task task = create("Перенос", Task.NO_LOCATION, target);
         repo.schedule(task.id(), TODAY, true, NOW);
-        repo.schedule(task.id(), other, true, NOW);
 
         assertThrows(IOException.class, () -> repo.reschedule(task.id(), TODAY, TODAY.minusDays(1), NOW));
         assertThrows(IOException.class, () -> repo.reschedule(task.id(), TODAY, target.plusDays(1), NOW));
@@ -979,19 +978,19 @@ public final class TrackRepositoryTest {
         repo.reschedule(task.id(), TODAY, target, NOW.plusMinutes(1));
         reopen();
         assertNull(vault.read(Paths.plan(TODAY)));
-        assertEquals(List.of(other, target), board().upcoming(task.id()));
+        assertEquals(List.of(target), board().upcoming(task.id()));
         assertEquals("Дата плана изменена\nБыло:\n" + TODAY + "\nСтало:\n" + target,
                 repo.task(task.id()).comments().get(0).text());
     }
 
-    @Test public void editorUsesTheOpenedPlanAndMovesOrClearsOnlyThatDate() throws Exception {
+    @Test public void editorMovesOrClearsTheOnlyPlan() throws Exception {
         Task task = create("Запланированная");
         LocalDate tomorrow = TODAY.plusDays(1);
         LocalDate later = TODAY.plusDays(2);
         repo.schedule(task.id(), TODAY, true, NOW);
         repo.schedule(task.id(), tomorrow, true, NOW);
         assertEquals(tomorrow, board().preferredPlan(task.id(), tomorrow, TODAY));
-        assertEquals(TODAY, board().preferredPlan(task.id(), null, TODAY));
+        assertEquals(tomorrow, board().preferredPlan(task.id(), null, TODAY));
         assertEquals(tomorrow, board().preferredPlan(task.id(), TODAY, tomorrow));
         vault.written.clear();
         Task current = repo.task(task.id());
@@ -1000,13 +999,64 @@ public final class TrackRepositoryTest {
 
         repo.save(current, current, tomorrow, later, NOW);
         reopen();
-        assertEquals(List.of(TODAY, later), board().upcoming(task.id()));
+        assertEquals(List.of(later), board().upcoming(task.id()));
         assertTrue(board().planned(tomorrow).isEmpty());
 
         current = repo.task(task.id());
         repo.save(current, current, later, null, NOW);
         reopen();
-        assertEquals(List.of(TODAY), board().upcoming(task.id()));
+        assertTrue(board().upcoming(task.id()).isEmpty());
+    }
+
+    @Test public void scheduledArrowMovesBetweenDaysAndSameDateKeepsOrder() throws Exception {
+        var task = create("Перенести");
+        var other = create("Оставить");
+        var tomorrow = TODAY.plusDays(1);
+        repo.schedule(task.id(), TODAY, true, NOW);
+        repo.schedule(other.id(), TODAY, true, NOW);
+        var selected = board().searchBacklog("Перенести", Set.of(), true).get(0);
+        var from = board().preferredPlan(selected.id(), null, TODAY);
+        repo.reschedule(selected.id(), from, tomorrow, NOW.plusMinutes(1));
+        reopen();
+        assertEquals(List.of(other.id()), ids(board().planned(TODAY)));
+        assertEquals(List.of(tomorrow), board().upcoming(task.id()));
+        assertEquals(new CalendarCounts.DayCounts(1, 0, 0), calendarCounts(TODAY, TODAY));
+        repo.schedule(task.id(), TODAY, true, NOW.plusMinutes(2));
+        reopen();
+        assertNull(vault.read(Paths.plan(tomorrow)));
+        assertEquals(List.of(other.id(), task.id()), ids(board().planned(TODAY)));
+        vault.written.clear();
+        repo.schedule(other.id(), TODAY, true, NOW.plusMinutes(3));
+        assertTrue(vault.written.isEmpty());
+        assertEquals(List.of(other.id(), task.id()), ids(board().planned(TODAY)));
+    }
+
+    @Test public void refreshAndSyncRepairLegacyDuplicatesUsingLastPlanOrNearestDate() throws Exception {
+        var later = TODAY.plusDays(3);
+        var task = create("Изменили дату");
+        var fallback = create("Нет истории");
+        repo.schedule(task.id(), TODAY, true, NOW);
+        repo.schedule(task.id(), later, true, NOW.plusMinutes(1));
+        String duplicate = Markdown.index(VaultData.PLAN_HEADING, List.of(task.id(), fallback.id()), id -> "Дело");
+        var plans = new java.util.TreeMap<LocalDate, List<UUID>>();
+        plans.put(TODAY, List.of(task.id(), fallback.id()));
+        plans.put(later, List.of(task.id(), fallback.id()));
+        for (boolean sync : List.of(false, true)) {
+            vault.write(Paths.plan(TODAY), duplicate);
+            vault.write(Paths.plan(later), duplicate);
+            vault.write(Paths.PLANS, PlanIndex.write(plans));
+            reopen();
+            if (sync) repo.synchronize(TODAY);
+            else repo.refresh(NOW);
+            reopen();
+            assertEquals(List.of(later), board().upcoming(task.id()));
+            assertEquals(List.of(TODAY), board().upcoming(fallback.id()));
+            assertEquals(List.of(fallback.id()), Markdown.index(vault.read(Paths.plan(TODAY)), VaultData.PLAN_HEADING));
+            assertEquals(List.of(task.id()), Markdown.index(vault.read(Paths.plan(later)), VaultData.PLAN_HEADING));
+            vault.written.clear();
+            repo.refresh(NOW);
+            assertTrue(vault.written.isEmpty());
+        }
     }
 
     @Test public void schedulingCannotPassDeadlineButAllowsDeadlineDay() throws Exception {
@@ -1104,7 +1154,7 @@ public final class TrackRepositoryTest {
         LocalDate old = TODAY.minusYears(1);
         LocalDate other = old.minusDays(1);
         repo.schedule(active.id(), old, true, NOW.minusYears(1));
-        repo.schedule(active.id(), other, true, NOW.minusYears(1).minusDays(1));
+        repo.schedule(create("Второй план").id(), other, true, NOW.minusYears(1).minusDays(1));
         vault.failingDirectory = Paths.day(old);
         assertThrows(IOException.class, () -> repo.refresh(NOW));
         assertNotNull(vault.payload);
@@ -1214,7 +1264,7 @@ public final class TrackRepositoryTest {
         repo.schedule(draft.id(), tomorrow, true, NOW.plusMinutes(1));
         repo.schedule(draft.id(), tomorrow, true, NOW.plusMinutes(2));
         var current = repo.task(draft.id());
-        assertEquals(List.of("Дата плана изменена\nБыло:\n—\nСтало:\n" + tomorrow, "Дата плана изменена\nБыло:\n—\nСтало:\n" + TODAY,
+        assertEquals(List.of("Дата плана изменена\nБыло:\n" + TODAY + "\nСтало:\n" + tomorrow, "Дата плана изменена\nБыло:\n—\nСтало:\n" + TODAY,
                         "Задача создана"),
                 current.comments().stream().map(Task.Comment::text).toList());
         assertEquals(List.of(NOW.plusMinutes(1), NOW, NOW),
@@ -1232,7 +1282,7 @@ public final class TrackRepositoryTest {
         repo.openDay(tomorrow, TODAY);
         assertEquals(formerlyScheduled.replace("Первый заголовок", "Заголовок $2"),
                 vault.read(Paths.plan(tomorrow)));
-        assertTrue(vault.read(Paths.plan(TODAY)).contains("|Первый заголовок]]"));
+        assertNull(vault.read(Paths.plan(TODAY)));
         vault.written.clear();
         repo.openDay(tomorrow, TODAY);
         assertTrue(vault.written.isEmpty());
@@ -1294,12 +1344,14 @@ public final class TrackRepositoryTest {
         var task = create("Событие", Task.NO_LOCATION, due);
         var other = create("Другая");
         var first = due.minusDays(8);
-        repo.schedule(task.id(), due, true, NOW);
+        var event = create("Встреча", Task.NO_LOCATION, due);
+        var urgent = create("Срочная", Task.NO_LOCATION, due);
+        repo.schedule(event.id(), due, true, NOW);
         repo.schedule(task.id(), first, true, NOW);
         repo.schedule(other.id(), first, true, NOW);
-        repo.schedule(task.id(), due.minusDays(7), true, NOW);
+        repo.schedule(urgent.id(), due.minusDays(7), true, NOW);
         reopen();
-        assertEquals(List.of(task.id(), other.id()), ids(board().searchBacklog("", Set.of(), true)));
+        assertEquals(List.of(task.id(), other.id(), urgent.id(), event.id()), ids(board().searchBacklog("", Set.of(), true)));
         assertEquals(new CalendarCounts.DayCounts(2, 0, 0), calendarCounts(first, TODAY));
         assertEquals(new CalendarCounts.DayCounts(0, 1, 0, 0, 0, false), calendarCounts(due.minusDays(7), TODAY));
         assertEquals(new CalendarCounts.DayCounts(0, 0, 1, 0, 0, false), calendarCounts(due, TODAY));

@@ -72,6 +72,50 @@ final class VaultEdit {
         return list.add(id);
     }
 
+    LocalDate replacePlan(UUID id, LocalDate today, LocalDate target) {
+        LocalDate previous = null;
+        for (var entry : data.plans.entrySet()) {
+            LocalDate day = entry.getKey();
+            if (day.isBefore(today) || !entry.getValue().contains(id)) continue;
+            if (previous == null) previous = day;
+            if (!day.equals(target)) schedule(id, day, false);
+        }
+        if (target != null && !data.plans.getOrDefault(target, List.of()).contains(id))
+            schedule(id, target, true);
+        return previous;
+    }
+
+    // Older versions could add another date from the scheduled search results.
+    void repairDuplicatePlans(LocalDate today) throws IOException {
+        var first = new HashMap<UUID, LocalDate>();
+        var duplicates = new HashMap<UUID, List<LocalDate>>();
+        data.plans.forEach((date, ids) -> {
+            if (date.isBefore(today)) return;
+            for (UUID id : ids) {
+                LocalDate previous = first.putIfAbsent(id, date);
+                if (previous != null && !previous.equals(date))
+                    duplicates.computeIfAbsent(id, key -> new ArrayList<>(List.of(previous))).add(date);
+            }
+        });
+        for (var entry : duplicates.entrySet()) {
+            UUID id = entry.getKey();
+            var dates = entry.getValue();
+            LocalDate keep = lastPlannedDate(data.loadTask(id), dates);
+            for (LocalDate day : dates)
+                if (!day.equals(keep)) schedule(id, day, false);
+        }
+    }
+
+    private static LocalDate lastPlannedDate(Task task, List<LocalDate> dates) {
+        for (var comment : task.comments()) {
+            if (!comment.text().startsWith("Дата плана изменена\nБыло:\n")) continue;
+            for (LocalDate day : dates)
+                if (comment.text().endsWith("\nСтало:\n" + day)) return day;
+            break;
+        }
+        return dates.get(0);
+    }
+
     void deletePlansBefore(LocalDate today) throws IOException {
         for (LocalDate day : data.plans.keySet()) {
             if (day.isBefore(today)) {

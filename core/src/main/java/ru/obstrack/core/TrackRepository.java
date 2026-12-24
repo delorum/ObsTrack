@@ -36,6 +36,9 @@ public final class TrackRepository {
         journal.recover();
         VaultData.synchronize(storage, journal, today);
         data = VaultData.loadIndexed(storage);
+        var edit = new VaultEdit(data, journal);
+        edit.repairDuplicatePlans(today);
+        edit.commit();
     }
 
     public Task task(UUID id) throws IOException {
@@ -97,9 +100,8 @@ public final class TrackRepository {
         var edit = new VaultEdit(data, journal);
         if (original == null) updated = updated.comment(updated.created(), "Задача создана");
         if (changePlan) {
-            boolean removed = previousPlan != null && edit.schedule(updated.id(), previousPlan, false);
-            boolean added = planned != null && edit.schedule(updated.id(), planned, true);
-            if (removed || added) updated = plannedComment(updated, removed ? previousPlan : null, planned, now);
+            LocalDate before = edit.replacePlan(updated.id(), today, planned);
+            updated = plannedComment(updated, previousPlan != null ? previousPlan : before, planned, now);
         }
         edit.put(updated, now);
         if (original != null && original.status() == Task.Status.OPEN && updated.status() != Task.Status.OPEN) {
@@ -116,16 +118,17 @@ public final class TrackRepository {
     }
 
     public void schedule(UUID id, LocalDate date, boolean add, OffsetDateTime now) throws IOException {
-        var edit = new VaultEdit(data, journal);
         if (add) {
-            Task task = task(id);
-            if (task.status() != Task.Status.OPEN) throw new IOException("Задача уже закрыта");
-            requirePlanningDate(date, now.toLocalDate(), task.due());
-            if (edit.schedule(id, date, true)) edit.put(plannedComment(task, null, date, now), now);
-        } else if (edit.schedule(id, date, false)) {
+            Task current = task(id);
+            if (current.status() != Task.Status.OPEN) throw new IOException("Задача уже закрыта");
+            save(current, current, date, now);
+        } else if (data.plans.getOrDefault(date, List.of()).contains(id)) {
+            var edit = new VaultEdit(data, journal);
+            if (date.isBefore(now.toLocalDate())) edit.schedule(id, date, false);
+            else edit.replacePlan(id, now.toLocalDate(), null);
             edit.put(plannedComment(task(id), date, null, now), now);
+            edit.commit();
         }
-        edit.commit();
     }
 
     public void reschedule(UUID id, LocalDate from, LocalDate to, OffsetDateTime now) throws IOException {
@@ -196,6 +199,7 @@ public final class TrackRepository {
         var today = now.toLocalDate();
         var edit = new VaultEdit(data, journal);
         edit.deletePlansBefore(today);
+        edit.repairDuplicatePlans(today);
         int cancelled = 0;
         int added = 0;
         boolean moreExpired = false;

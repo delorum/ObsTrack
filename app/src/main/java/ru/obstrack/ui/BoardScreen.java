@@ -1,7 +1,5 @@
 package ru.obstrack.ui;
 
-import static java.util.stream.Collectors.toList;
-
 import android.content.Context;
 import android.os.Handler;
 import android.os.Looper;
@@ -404,8 +402,7 @@ public final class BoardScreen implements BoardRows.Actions {
             else if (withPlans && !dates.isEmpty()) {
                 kind = Board.planKind(dates.get(0), task.due());
                 var format = DateTimeFormatter.ofPattern("dd.MM.yyyy");
-                var names = dates.stream().limit(2).map(format::format).collect(toList());
-                hints.add("В плане: " + String.join(", ", names) + (dates.size() > 2 ? " +" + (dates.size() - 2) : ""));
+                hints.add("В плане: " + dates.get(0).format(format));
             } else if (board.urgent(task)) kind = PlanKind.URGENT;
         }
         boolean locked = backlog ? searchMode == SearchMode.CLOSED
@@ -448,7 +445,7 @@ public final class BoardScreen implements BoardRows.Actions {
 
     private void choosePlanDate(Card task) {
         LocalDate from = board.preferredPlan(task.id(), null, LocalDate.now());
-        if (Board.isEvent(from, task.due())) movePlan(task, from);
+        if (from != null) movePlan(task, from);
         else CalendarDialog.show(context, null, false, actions, LocalDate.now(), task.due(),
                 date -> actions.schedule(task, date, true));
     }
@@ -471,7 +468,7 @@ public final class BoardScreen implements BoardRows.Actions {
                         if (index == 0) {
                             LocalDate today = LocalDate.now();
                             LocalDate from = board.preferredPlan(task.id(), null, today);
-                            if (Board.isEvent(from, task.due())) actions.reschedule(task, from, today);
+                            if (from != null) actions.reschedule(task, from, today);
                             else actions.schedule(task, today, true);
                         }
                         if (index == 1) choosePlanDate(task);
