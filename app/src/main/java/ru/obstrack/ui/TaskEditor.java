@@ -81,6 +81,9 @@ public final class TaskEditor {
         if (task != null) {
             var statusButton = Ui.action(context, status.label, () -> {});
             statusButton.setOnClickListener(v -> Form.select(context, List.of(Task.Status.values()), status, value -> {
+                if (value == Task.Status.OPEN && status != Task.Status.OPEN
+                        && task.status() != Task.Status.OPEN && planned == null)
+                    planned = task.planOnReopen(LocalDate.now());
                 status = value;
                 statusButton.setText(value.label);
                 if (value != Task.Status.OPEN && closedOn == null) closedOn = LocalDate.now();

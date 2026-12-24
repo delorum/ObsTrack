@@ -67,6 +67,9 @@ public final class TrackRepository {
     }
 
     public void save(Task original, Task updated, LocalDate planned, OffsetDateTime now) throws IOException {
+        if (original != null && original.status() != Task.Status.OPEN
+                && updated.status() == Task.Status.OPEN && planned == null)
+            planned = original.planOnReopen(now.toLocalDate());
         save(original, updated, null, planned, now);
     }
 

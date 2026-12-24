@@ -102,6 +102,10 @@ public record Task(UUID id, String title, String details, String motivation, Sta
                 due, indexOnClose, location, trigger, comments, links);
     }
 
+    public LocalDate planOnReopen(LocalDate today) {
+        return today.equals(closedOn) ? today : null;
+    }
+
     public Task changeStatus(Status next, LocalDate date, OffsetDateTime now) {
         if (next == Status.OPEN) date = null;
         if (next == status && Objects.equals(date, closedOn)) return this;

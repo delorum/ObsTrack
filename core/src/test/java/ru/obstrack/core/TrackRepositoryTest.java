@@ -966,8 +966,9 @@ public final class TrackRepositoryTest {
         repo.status(b.id(), Task.Status.DONE, TODAY, NOW);
         assertEquals(List.of(a.id(), c.id()), Markdown.index(vault.read(Paths.plan(TODAY)), "План"));
         repo.status(b.id(), Task.Status.OPEN, null, NOW);
-        assertEquals(b.id(), ids(board().searchBacklog("", Set.of(), false)).get(0));
-        assertTrue(board().upcoming(b.id()).isEmpty());
+        assertEquals(List.of(a.id(), c.id(), b.id()), ids(board().planned(TODAY)));
+        assertEquals(List.of(TODAY), board().upcoming(b.id()));
+        assertTrue(board().searchBacklog("", Set.of(), false).isEmpty());
     }
 
     @Test public void migrationRecoversAndNeverImportsObsoletePlansAgain() throws Exception {
@@ -1043,12 +1044,12 @@ public final class TrackRepositoryTest {
         repo.status(one.id(), Task.Status.OPEN, null, NOW.plusMinutes(2));
         reopen();
         assertEquals(List.of(), closed(TODAY));
-        assertEquals(List.of(two.id()), ids(board().planned(TODAY)));
-        assertTrue(board().upcoming(one.id()).isEmpty());
+        assertEquals(List.of(two.id(), one.id()), ids(board().planned(TODAY)));
+        assertEquals(List.of(TODAY), board().upcoming(one.id()));
         assertEquals(one.id(), BacklogIndex.read(vault.read(Paths.BACKLOG)).keySet().iterator().next());
         assertNull(vault.read(Paths.plan(tomorrow)));
         repo.synchronize(TODAY);
-        assertTrue(board().upcoming(one.id()).isEmpty());
+        assertEquals(List.of(TODAY), board().upcoming(one.id()));
     }
 
     @Test public void backlogCombinesPrefixFuzzyPlaceDateAndUrgency() throws Exception {
@@ -1648,7 +1649,43 @@ public final class TrackRepositoryTest {
         Task task = create("До конца дня", "Дача", TODAY);
         repo.status(task.id(), Task.Status.DONE, TODAY, NOW);
         repo.status(task.id(), Task.Status.OPEN, null, NOW.plusMinutes(1));
-        assertEquals(List.of(task.id()), ids(board().searchBacklog("До конца", Set.of("Дача"), false)));
+        assertEquals(List.of(task.id()), ids(board().searchBacklog("До конца", Set.of("Дача"), true)));
+        assertTrue(board().searchBacklog("До конца", Set.of("Дача"), false).isEmpty());
+    }
+
+    @Test public void reopeningUsesClosureDayEvenForBackdatedTasks() throws Exception {
+        for (var status : List.of(Task.Status.DONE, Task.Status.CANCELLED)) {
+            var task = create("Закрыта задним числом");
+            repo.schedule(task.id(), TODAY, true, NOW);
+            repo.status(task.id(), status, TODAY.minusDays(1), NOW);
+            create("Другая задача");
+            reopen();
+            repo.status(task.id(), Task.Status.OPEN, null, NOW.plusMinutes(1));
+            reopen();
+            assertEquals(task.id(), ids(board().searchBacklog("", Set.of(), false)).get(0));
+            assertTrue(board().upcoming(task.id()).isEmpty());
+            assertTrue(closed(TODAY.minusDays(1)).isEmpty());
+            assertNull(vault.read(Paths.plan(TODAY)));
+        }
+    }
+
+    @Test public void editorReopensTodayWithPlanAndHonorsExplicitChoice() throws Exception {
+        var task = create("Закрыта сегодня");
+        repo.status(task.id(), Task.Status.DONE, TODAY, NOW);
+        var done = repo.task(task.id());
+        assertNull(done.planOnReopen(TODAY.plusDays(1)));
+        assertEquals(TODAY, done.planOnReopen(TODAY));
+        repo.save(done, done.changeStatus(Task.Status.OPEN, null, NOW), null, done.planOnReopen(TODAY), NOW);
+        reopen();
+        assertEquals(List.of(TODAY), board().upcoming(task.id()));
+        assertEquals(List.of(task.id()), Markdown.index(vault.read(Paths.plan(TODAY)), "План"));
+        assertTrue(repo.task(task.id()).comments().get(0).text().contains("Дата плана изменена"));
+        assertTrue(closed(TODAY).isEmpty());
+        repo.status(task.id(), Task.Status.CANCELLED, TODAY, NOW);
+        var cancelled = repo.task(task.id());
+        repo.save(cancelled, cancelled.changeStatus(Task.Status.OPEN, null, NOW), null, TODAY.plusDays(2), NOW);
+        assertEquals(List.of(TODAY.plusDays(2)), board().upcoming(task.id()));
+        assertNull(vault.read(Paths.plan(TODAY)));
     }
 
     @Test public void expiresAfterDeadlineAndProducesOnlyOneOpenTaskPerTrigger() throws Exception {
